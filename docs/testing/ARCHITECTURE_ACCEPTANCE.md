@@ -80,6 +80,8 @@ Architecture effect: `internal/reachability` imports only the L1 host adapter (`
 
 This is **seam-only transitional** evidence: the canonical Scope-independent exact-Pipe Access Lease + Exact Pipe Authority remain issue #49 (6B). No prototype `authority.Token` is renamed/wrapped as the target lease; issue #49 removes the transitional remote-open path. `tests/verify-architecture.sh` fails if `serve.go` imports concrete authority/store or if the openauth contract carries a Scope/metadata map.
 
+**Supported-path regression evidence (after v0.13.0):** `go test ./internal/runtime -run 'TestAuthorizeOpen|TestEngineServe'` exercises the production `tunnelServer.serve` handshake over in-memory streams. `authorizeOpenOnly` is the sole L2 authorization decision for both Service and Pipe targets; the parallel test-only authorization/dial implementation was removed. Seven denial cases per target (including an error alongside an otherwise valid result) assert a generic terminal denial, no Session ID, zero Service dials and zero downstream opens. A fixed-time check rejects expiry equal to the decision time. Valid decisions permit one target open; an authorized but failed Service dial returns `target_unreachable`, not `authorization_denied`. This covers enforcement, not concrete L3 lease validation or a new architecture phase.
+
 ## Implemented evidence: A0 issue #59 (step 8A use-case boundary + narrow persistence ports)
 
 `go test ./internal/usecase ./internal/store -count=1`, `go test -race ./internal/usecase ./internal/store`, and the deterministic architecture guard (`make architecture`) prove the L4 use-case composition boundary and the durable/runtime separation foundation:

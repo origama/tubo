@@ -10,137 +10,126 @@ import (
 	"github.com/origama/tubo/internal/domain"
 	"github.com/origama/tubo/internal/openauth"
 	wire "github.com/origama/tubo/internal/protocol"
+	"github.com/origama/tubo/internal/store"
 )
 
-// fakeOpenAuthorizer is a deterministic in-memory OpenAuthorizer used to prove
-// the receiving-boundary seam decides target dial solely from the neutral
-// contract result. No network, session engine, or sleep is involved.
+// Record the neutral request that serve builds from the actual handshake.
 type fakeOpenAuthorizer struct {
-	auth openauth.Authorization
-	err  error
+	auth    openauth.Authorization
+	err     error
+	calls   int
+	request openauth.OpenRequest
 }
 
-func (f *fakeOpenAuthorizer) AuthorizeOpen(context.Context, openauth.OpenRequest) (openauth.Authorization, error) {
+func (f *fakeOpenAuthorizer) AuthorizeOpen(_ context.Context, req openauth.OpenRequest) (openauth.Authorization, error) {
+	f.calls++
+	f.request = req
 	return f.auth, f.err
-}
-
-type dialCounter struct {
-	n    int
-	fail error
-}
-
-func (d *dialCounter) dial(domain.ServiceSpec) (net.Conn, error) {
-	d.n++
-	if d.fail != nil {
-		return nil, d.fail
-	}
-	server, _ := net.Pipe()
-	return server, nil
 }
 
 const seamPID = "pip_x"
 const seamPub = "client-public-key"
 
 func newOpen() wire.OpenPipe {
-	return wire.OpenPipe{PipeID: seamPID, ChallengeProof: "", AccessLease: "lease", HopLimit: 1}
-}
-
-func newSeamServer(a openauth.OpenAuthorizer) (*tunnelServer, *dialCounter) {
-	dials := &dialCounter{}
-	s := &tunnelServer{
-		spec:       domain.PipeSpec{PipeID: seamPID},
-		service:    domain.ServiceSpec{},
-		authorizer: a,
-		dialFunc:   dials.dial,
-	}
-	return s, dials
+	return wire.OpenPipe{PipeID: seamPID, ChallengeProof: "proof", AccessLease: "lease", HopLimit: 3}
 }
 
 func TestAuthorizeOpenDenialNeverDialsTarget(t *testing.T) {
 	now := time.Now().UTC()
-
+	valid := openauth.Authorization{PipeID: seamPID, Subject: seamPub, ExpiresAt: now.Add(time.Minute)}
+	denied := errors.New("private authority detail")
 	cases := []struct {
 		name string
-		fake *fakeOpenAuthorizer
+		auth openauth.OpenAuthorizer
 	}{
-		{name: "authorizer denies", fake: &fakeOpenAuthorizer{err: errors.New("authorization denied")}},
-		{name: "wrong pipe id in result", fake: &fakeOpenAuthorizer{auth: openauth.Authorization{PipeID: "pip_other", Subject: seamPub, ExpiresAt: now.Add(time.Hour)}}},
-		{name: "wrong subject in result", fake: &fakeOpenAuthorizer{auth: openauth.Authorization{PipeID: seamPID, Subject: "someone-else", ExpiresAt: now.Add(time.Hour)}}},
-		{name: "zero expiry in result", fake: &fakeOpenAuthorizer{auth: openauth.Authorization{PipeID: seamPID, Subject: seamPub}}},
-		{name: "expired expiry in result", fake: &fakeOpenAuthorizer{auth: openauth.Authorization{PipeID: seamPID, Subject: seamPub, ExpiresAt: now.Add(-time.Minute)}}},
-		{name: "no injected authorizer", fake: nil},
+		{"authorizer denies", &fakeOpenAuthorizer{err: denied}},
+		{"error overrides valid result", &fakeOpenAuthorizer{auth: valid, err: denied}},
+		{"wrong pipe id", &fakeOpenAuthorizer{auth: openauth.Authorization{PipeID: "pip_other", Subject: seamPub, ExpiresAt: valid.ExpiresAt}}},
+		{"wrong subject", &fakeOpenAuthorizer{auth: openauth.Authorization{PipeID: seamPID, Subject: "someone-else", ExpiresAt: valid.ExpiresAt}}},
+		{"zero expiry", &fakeOpenAuthorizer{auth: openauth.Authorization{PipeID: seamPID, Subject: seamPub}}},
+		{"expired", &fakeOpenAuthorizer{auth: openauth.Authorization{PipeID: seamPID, Subject: seamPub, ExpiresAt: now.Add(-time.Minute)}}},
+		{"no injected authorizer", nil},
 	}
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			var authorizer openauth.OpenAuthorizer
-			if tc.fake != nil {
-				authorizer = tc.fake
-			}
-			s, dials := newSeamServer(authorizer)
-			_, conn, err := s.authorizeOpen(context.Background(), seamPub, "challenge", newOpen(), now)
-			if err == nil {
-				_ = conn.Close()
-				t.Fatalf("expected authorization denial, got nil")
-			}
-			if dials.n != 0 {
-				t.Fatalf("target dialed %d times on denial, want 0", dials.n)
-			}
-		})
+		for _, target := range []string{"service/s1", "pipe/b"} {
+			t.Run(tc.name+"/"+target, func(t *testing.T) {
+				recorder := &fakeDownstreamRecorder{fail: errors.New("unexpected forwarding")}
+				s, owner, _ := buildPipeForwardServer(t, recorder, seamPID, mustRuntimeRef(t, target))
+				defer owner.Close()
+				s.authorizer = tc.auth
+				dials := 0
+				s.dialFunc = func(domain.ServiceSpec) (net.Conn, error) {
+					dials++
+					return nil, errors.New("unexpected dial")
+				}
+				result := driveServe(t, s, newOpen())
+				if dials != 0 || recorder.calls != 0 {
+					t.Fatalf("denied open reached target: dials=%d forwards=%d", dials, recorder.calls)
+				}
+				if result.OK || result.ErrorCode != "authorization_denied" || result.Message != "authorization denied" || result.RetryClass != "terminal" || result.SessionID != "" {
+					t.Fatalf("expected generic terminal denial without a session, got %+v", result)
+				}
+			})
+		}
 	}
 }
 
 func TestAuthorizeOpenHappyPathDialsTargetExactlyOnce(t *testing.T) {
-	now := time.Now().UTC()
-	okAuth := openauth.Authorization{PipeID: seamPID, Subject: seamPub, Issuer: "issuer", LeaseID: "jti", ExpiresAt: now.Add(10 * time.Minute), AccessEpoch: 3}
-	s, dials := newSeamServer(&fakeOpenAuthorizer{auth: okAuth})
-	gotAuth, conn, err := s.authorizeOpen(context.Background(), seamPub, "challenge", newOpen(), now)
+	t.Setenv("TUBO_HOME", t.TempDir())
+	state, err := store.Open(context.Background())
 	if err != nil {
-		t.Fatalf("happy authorization failed: %v", err)
+		t.Fatal(err)
 	}
-	if dials.n != 1 {
-		t.Fatalf("target dial count = %d, want exactly 1 after authorization", dials.n)
-	}
-	if conn == nil {
-		t.Fatal("expected non-nil target connection")
-	}
-	if gotAuth.Subject != seamPub || gotAuth.PipeID != seamPID || !gotAuth.ExpiresAt.Equal(okAuth.ExpiresAt) {
-		t.Fatalf("unexpected authorization returned: %#v", gotAuth)
-	}
-	_ = conn.Close()
-}
-
-// TestAuthorizeOpenZeroExpiryIsHandledBeforeDial guards the zero-time corner so
-// a zero (1970) ExpiresAt cannot be mistaken for a valid lease because
-// time.After(now) on the wire would then be true relative to the zero value.
-func TestAuthorizeOpenZeroExpiryNeverOk(t *testing.T) {
-	now := time.Unix(1_000_000_000, 0).UTC() // far after Unix epoch zero
-	okZero := openauth.Authorization{PipeID: seamPID, Subject: seamPub, ExpiresAt: time.Time{}}
-	s, _ := newSeamServer(&fakeOpenAuthorizer{auth: okZero})
-	if _, _, err := s.authorizeOpen(context.Background(), seamPub, "challenge", newOpen(), now); err == nil {
-		t.Fatal("zero ExpiresAt must be rejected defensively before dial")
-	}
-}
-
-// TestAuthorizeOpenTargetUnreachableIsNotAuthorizationDenial proves the
-// pre-#48 behavior is preserved: a dial failure returns the target-unreachable
-// sentinel, distinct from an authorization denial, so the serve path writes the
-// target_unreachable wire code.
-func TestAuthorizeOpenTargetUnreachableIsNotAuthorizationDenial(t *testing.T) {
-	now := time.Now().UTC()
-	okAuth := openauth.Authorization{PipeID: seamPID, Subject: seamPub, ExpiresAt: now.Add(10 * time.Minute)}
-	s, dials := newSeamServer(&fakeOpenAuthorizer{auth: okAuth})
-	dials.fail = errors.New("tcp dial failed")
-	_, conn, err := s.authorizeOpen(context.Background(), seamPub, "challenge", newOpen(), now)
-	if err == nil {
-		if conn != nil {
-			_ = conn.Close()
+	defer state.Close()
+	s, owner, _ := buildPipeForwardServer(t, &fakeDownstreamRecorder{}, seamPID, mustRuntimeRef(t, "service/s1"))
+	defer owner.Close()
+	s.state = state
+	a := &fakeOpenAuthorizer{auth: openauth.Authorization{PipeID: seamPID, Subject: seamPub, ExpiresAt: time.Now().Add(time.Minute)}}
+	s.authorizer = a
+	dials := 0
+	s.dialFunc = func(domain.ServiceSpec) (net.Conn, error) {
+		dials++
+		if a.calls != 1 {
+			return nil, errors.New("dial before authorization")
 		}
-		t.Fatal("expected target-unreachable error, got nil")
+		conn, peer := net.Pipe()
+		_ = peer.Close() // End the in-memory session immediately after OpenOK.
+		return conn, nil
 	}
-	if !errors.Is(err, errTargetUnreachable) {
-		t.Fatalf("dial failure must map to errTargetUnreachable, got %v", err)
+	open := newOpen()
+	result := driveServe(t, s, open)
+	if !result.OK || result.SessionID == "" || a.calls != 1 || dials != 1 {
+		t.Fatalf("expected one authorization, dial and session, got %d, %d, %+v", a.calls, dials, result)
 	}
-	if dials.n != 1 {
-		t.Fatalf("target dial count = %d, want 1 (dial attempted after authorization succeeds)", dials.n)
+	req := a.request
+	if req.PipeID != open.PipeID || req.ClientPublic != seamPub || req.Challenge == "" || req.ChallengeProof != open.ChallengeProof || req.AccessLease != open.AccessLease || req.Now.IsZero() {
+		t.Fatal("authorizer did not receive the complete handshake request")
+	}
+}
+
+func TestAuthorizeOpenZeroExpiryNeverOk(t *testing.T) {
+	// Compare at a fixed instant, including the exact expiry boundary.
+	now := time.Unix(1_000_000_000, 0).UTC()
+	for _, expiry := range []time.Time{{}, now} {
+		s := &tunnelServer{authorizer: &fakeOpenAuthorizer{auth: openauth.Authorization{PipeID: seamPID, Subject: seamPub, ExpiresAt: expiry}}}
+		if _, err := s.authorizeOpenOnly(context.Background(), seamPub, "challenge", newOpen(), now); err == nil {
+			t.Fatalf("expiry %v must be rejected", expiry)
+		}
+	}
+}
+
+func TestAuthorizeOpenTargetUnreachableIsNotAuthorizationDenial(t *testing.T) {
+	s, owner, _ := buildPipeForwardServer(t, &fakeDownstreamRecorder{}, "pip_a", mustRuntimeRef(t, "service/s1"))
+	defer owner.Close()
+	dials := 0
+	s.dialFunc = func(domain.ServiceSpec) (net.Conn, error) {
+		dials++
+		return nil, errors.New("tcp dial failed")
+	}
+	open := newOpen()
+	open.PipeID = s.spec.PipeID
+	result := driveServe(t, s, open)
+	if result.OK || result.ErrorCode != "target_unreachable" || dials != 1 {
+		t.Fatalf("expected target_unreachable after one dial, got %+v (dials=%d)", result, dials)
 	}
 }

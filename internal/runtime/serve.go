@@ -7,10 +7,7 @@ package runtime
 // the neutral openauth.OpenAuthorizer contract injected at construction. The
 // file must NOT import concrete L3 authority, revocation/epoch, store, or
 // discovery material: any remote-open authorization decision and cryptographic
-// validation lives behind the openauth seam. Concrete prototype Scope-token
-// validation is confined to the transitional scopeTokenOpenAuthorizer adapter,
-// which issue #49 replaces with the canonical exact-Pipe Access Lease + Exact
-// Pipe Authority.
+// validation lives behind the openauth seam.
 
 import (
 	"context"
@@ -37,12 +34,6 @@ func pipeScopeString(pipe domain.PipeSpec) string {
 	}
 	return pipe.Scope.String()
 }
-
-// errTargetUnreachable is returned by authorizeOpen when the local service
-// target dial failed; the serve path maps it to the target_unreachable wire
-// code (distinct from authorization denial) so the pre-#48 behavior is
-// preserved.
-var errTargetUnreachable = errors.New("target_unreachable: local target unavailable")
 
 // opCtx returns the owning run's lifecycle context for authorization checks,
 // engine forwarding, and session bookkeeping. Direct test constructions
@@ -233,50 +224,9 @@ func (s *tunnelServer) serve(stream core.Stream) error {
 	return errInitialCarrierTransferred
 }
 
-// authorizeOpen performs the L2 receiving-boundary authorization decision:
-// it builds the neutral OpenRequest, invokes the injected OpenAuthorizer, then
-// independently binds the returned Authorization back to the open before any
-// local target dial. This function is the deterministic unit under test for the
-// issue #48 seam: any denial, mismatched result, or zero/expired ExpiresAt
-// yields an error and dial count 0; a valid result dials the target exactly
-// once.
-func (s *tunnelServer) authorizeOpen(ctx context.Context, clientPublic, challenge string, open wire.OpenPipe, now time.Time) (openauth.Authorization, net.Conn, error) {
-	var zero openauth.Authorization
-	if s.authorizer == nil {
-		return zero, nil, errors.New("authorization denied: no open authorizer")
-	}
-	auth, err := s.authorizer.AuthorizeOpen(ctx, openauth.OpenRequest{
-		PipeID:         open.PipeID,
-		ClientPublic:   clientPublic,
-		Challenge:      challenge,
-		ChallengeProof: open.ChallengeProof,
-		AccessLease:    open.AccessLease,
-		Now:            now,
-	})
-	if err != nil {
-		return zero, nil, errors.New("authorization denied")
-	}
-	// Defense-in-depth result binding: the concrete authorizer still owns
-	// cryptographic validation, but the receiving boundary independently
-	// refuses any result that does not bind to this exact open and a
-	// non-zero, future expiry.
-	if auth.PipeID != open.PipeID || auth.Subject != clientPublic || auth.ExpiresAt.IsZero() || !auth.ExpiresAt.After(now) {
-		return zero, nil, errors.New("authorization denied: invalid authorization result")
-	}
-	dial := s.dialFunc
-	if dial == nil {
-		dial = dialService
-	}
-	target, err := dial(s.service)
-	if err != nil {
-		return zero, nil, errTargetUnreachable
-	}
-	return auth, target, nil
-}
-
-// authorizeOpenOnly performs the L2 receiving-boundary authorization decision
-// without dialing the local target. It is used when the target is a Pipe that
-// will be opened via the Engine. Returns the authorization result only.
+// authorizeOpenOnly is the L2 decision shared by Service and Pipe targets.
+// The authorizer owns cryptographic validation. Before any dial or forwarding,
+// independently bind its result to this open and require a future expiry.
 func (s *tunnelServer) authorizeOpenOnly(ctx context.Context, clientPublic, challenge string, open wire.OpenPipe, now time.Time) (openauth.Authorization, error) {
 	var zero openauth.Authorization
 	if s.authorizer == nil {
