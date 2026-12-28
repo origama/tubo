@@ -132,6 +132,10 @@ func (a App) Run(ctx context.Context, args []string) error {
 		return a.version(f)
 	case "keygen swarm":
 		return a.keygenSwarm(f)
+	case "doctor":
+		if f.bool("bootstrap-only") {
+			return a.emitDoctor(f, []doctorCheck{bootstrapCheck(a.currentTime())})
+		}
 	}
 	state, err := store.Open(ctx)
 	if err != nil {
@@ -885,7 +889,7 @@ func (a App) relay(ctx context.Context, state *store.Store, f flags) error {
 	if err := reserveForeground(ctx, state, "relay/default", "relay"); err != nil {
 		return err
 	}
-	err = appRuntime.RunRelay(ctx, state, listen, publicAddress, swarmKey)
+	err = appRuntime.RunRelay(ctx, state, listen, publicAddress, swarmKey, f.values["expect-peer-id"])
 	cleanupStarting(ctx, state, "relay/default")
 	return err
 }

@@ -132,6 +132,9 @@ func parseCommand(spec *commandSpec, args []string) (flags, error) {
 	if err := enforceRequired(spec, f); err != nil {
 		return flags{}, err
 	}
+	if pin, present := f.values["expect-peer-id"]; present && pin == "" {
+		return flags{}, fmt.Errorf("invalid_input: --expect-peer-id requires a non-empty peer ID")
+	}
 	if len(f.args) < spec.minArgs || (spec.maxArgs >= 0 && len(f.args) > spec.maxArgs) {
 		return flags{}, positionalError(spec, f.args)
 	}

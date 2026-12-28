@@ -26,6 +26,7 @@ import (
 
 type Options struct {
 	KeyFile           string
+	ExpectedPeerID    string // require an existing host identity when set
 	SwarmKeyFile      string
 	Listen            string
 	Private           bool
@@ -34,7 +35,7 @@ type Options struct {
 }
 
 func Open(ctx context.Context, options Options) (host.Host, error) {
-	identity, err := loadOrCreateIdentity(options.KeyFile)
+	identity, err := hostIdentity(options.KeyFile, options.ExpectedPeerID)
 	if err != nil {
 		return nil, err
 	}
@@ -74,6 +75,27 @@ func Open(ctx context.Context, options Options) (host.Host, error) {
 		opts = append(opts, libp2p.ForceReachabilityPublic(), libp2p.EnableRelayService(circuitrelay.WithResources(resources)))
 	}
 	return libp2p.New(opts...)
+}
+
+// Managed hosts must present the pinned identity before opening any listener.
+// Never fall back to automatic key creation on the pinned path.
+func hostIdentity(path, expected string) (crypto.PrivKey, error) {
+	if expected == "" {
+		return loadOrCreateIdentity(path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, errors.New("pinned host identity unavailable; restore the original key before starting")
+	}
+	key, err := crypto.UnmarshalPrivateKey(data)
+	if err != nil {
+		return nil, errors.New("invalid pinned host key; restore the original key before starting")
+	}
+	id, err := peer.IDFromPrivateKey(key)
+	if err != nil || id.String() != expected {
+		return nil, errors.New("host identity does not match the configured peer ID; check the pin or restore the original key")
+	}
+	return key, nil
 }
 
 func loadOrCreateIdentity(path string) (crypto.PrivKey, error) {

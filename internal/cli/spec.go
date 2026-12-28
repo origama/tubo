@@ -353,8 +353,11 @@ byte metrics belong to top.`,
 	{
 		path:    []string{"doctor"},
 		summary: "run local health checks",
-		usage:   "tubo doctor [--json]",
-		flags:   []flagSpec{{name: "json", help: "emit one JSON object on stdout"}},
+		usage:   "tubo doctor [--bootstrap-only] [--json]",
+		flags: []flagSpec{
+			{name: "bootstrap-only", help: "verify embedded public bootstrap offline without opening local state"},
+			{name: "json", help: "emit one JSON object on stdout"},
+		},
 	},
 	{
 		path:    []string{"supervise", "install"},
@@ -445,10 +448,11 @@ authority launch and recovery are provided by supervision:
 	{
 		path:    []string{"relay"},
 		summary: "run a relay in the foreground",
-		usage:   "tubo relay --listen <multiaddr> --public-addr <addr> [--swarm-key <file>] [--json]",
+		usage:   "tubo relay --listen <multiaddr> --public-addr <addr> [--expect-peer-id <id>] [--swarm-key <file>] [--json]",
 		flags: []flagSpec{
 			{name: "listen", value: true, required: true, help: "listen multiaddr"},
 			{name: "public-addr", value: true, required: true, help: "publicly reachable address"},
+			{name: "expect-peer-id", value: true, help: "require an existing identity matching this exact PeerID; never generate a replacement"},
 			{name: "swarm-key", value: true, help: "optional swarm key file"},
 			{name: "json", help: "emit one JSON object on stdout"},
 		},

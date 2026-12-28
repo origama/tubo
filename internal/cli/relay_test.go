@@ -51,6 +51,14 @@ func TestRelayParseRejectsMissingRequiredFlags(t *testing.T) {
 	}
 }
 
+func TestRelayPeerPinCannotBeEmpty(t *testing.T) {
+	for _, args := range [][]string{{"--expect-peer-id="}, {"--expect-peer-id", ""}} {
+		if _, err := parseCommandForTest(t, relayArgs(args...)); err == nil {
+			t.Fatal("empty peer pin silently disabled identity check")
+		}
+	}
+}
+
 func TestRelayParseRejectsUnknownFlag(t *testing.T) {
 	_, err := parseCommandForTest(t, relayArgs("--swarm-kye", "/tmp/key"))
 	if err == nil || !strings.Contains(err.Error(), "unknown flag --swarm-kye") {

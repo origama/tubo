@@ -20,6 +20,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/origama/tubo/internal/domain"
+	"github.com/origama/tubo/internal/reachability/bundle"
 	appRuntime "github.com/origama/tubo/internal/runtime"
 	"github.com/origama/tubo/internal/store"
 )
@@ -416,9 +417,32 @@ func (a App) configPrint(ctx context.Context, state *store.Store, f flags) error
 }
 
 type doctorCheck struct {
-	Name   string `json:"name"`
-	Status string `json:"status"`
-	Detail string `json:"detail,omitempty"`
+	Name      string `json:"name"`
+	Status    string `json:"status"`
+	Detail    string `json:"detail,omitempty"`
+	ExpiresAt string `json:"expires_at,omitempty"`
+}
+
+func bootstrapCheck(now time.Time) doctorCheck {
+	check := doctorCheck{Name: "bootstrap", Status: "warning"}
+	b, err := bundle.VerifyProduction(now)
+	switch {
+	case errors.Is(err, bundle.ErrExpired):
+		check.Detail = "public bootstrap expired; check the clock and update Tubo"
+	case errors.Is(err, bundle.ErrNotYetValid):
+		check.Detail = "public bootstrap not yet valid; check the system clock"
+	case err != nil:
+		check.Detail = "public bootstrap verification failed; reinstall a verified Tubo release"
+	default:
+		check.ExpiresAt = b.NotAfter.UTC().Format(time.RFC3339)
+		check.Detail = "verified public bootstrap; expires " + check.ExpiresAt
+		if b.NotAfter.Sub(now) <= 60*24*time.Hour {
+			check.Detail += "; update Tubo before expiry"
+		} else {
+			check.Status = "ok"
+		}
+	}
+	return check
 }
 
 func (a App) doctor(ctx context.Context, state *store.Store, f flags) error {
@@ -430,11 +454,12 @@ func (a App) doctor(ctx context.Context, state *store.Store, f flags) error {
 			checks = append(checks, doctorCheck{Name: name, Status: "ok"})
 		}
 	}
-	_, configErr := state.ValidateConfig()
-	if os.IsNotExist(configErr) {
-		configErr = errors.New("no overlay configured; run 'tubo join overlay --relay <multiaddr> --swarm-key <file>'")
+	if _, err := state.Config(); os.IsNotExist(err) {
+		checks = append(checks, bootstrapCheck(a.currentTime()))
+	} else {
+		_, configErr := state.ValidateConfig()
+		add("config", configErr)
 	}
-	add("config", configErr)
 	for _, path := range []string{state.Home(), filepath.Join(state.Home(), "state.db"), filepath.Join(state.Home(), "secrets")} {
 		info, err := os.Stat(path)
 		if err == nil && info.Mode().Perm()&0o077 != 0 {
@@ -479,6 +504,10 @@ func (a App) doctor(ctx context.Context, state *store.Store, f flags) error {
 			add("target:"+service.Ref.String(), err)
 		}
 	}
+	return a.emitDoctor(f, checks)
+}
+
+func (a App) emitDoctor(f flags, checks []doctorCheck) error {
 	status := "ok"
 	for _, check := range checks {
 		if check.Status != "ok" {
