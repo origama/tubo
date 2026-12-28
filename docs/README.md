@@ -26,6 +26,8 @@
 - [`testing/ACCEPTANCE_MATRIX.md`](testing/ACCEPTANCE_MATRIX.md) — prototype behavioral/security evidence
 - [`runbooks/THREE_MACHINE_E2E.md`](runbooks/THREE_MACHINE_E2E.md) — prototype distributed runbook and isolation rules
 - [`runbooks/OPERABILITY.md`](runbooks/OPERABILITY.md)
+- [`runbooks/PUBLIC_BOOTSTRAP.md`](runbooks/PUBLIC_BOOTSTRAP.md) — signed bundle deadline, release checks and managed relay identity
+- [`testing/INSTALLER.md`](testing/INSTALLER.md) — installer integrity and release provenance
 
 ## Historical decisions and mapping
 

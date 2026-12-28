@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+- Local Pipe views report the last observed stream path for this run, not the bootstrap route. Historical `relayed` values are unreliable. `top` distinguishes unavailable network samples from zero peers; a live degraded run is no longer replaced on start.
+- `connect --local 127.0.0.1:0 -d` reports the allocated address. `inspect` distinguishes the bound listener from its persisted definition.
+
+- Added `--token-stdin` for exact `accept`, `connect` and `revoke invite`, offline `doctor --bootstrap-only`, and `relay --expect-peer-id` for managed relays. Full-invite revocation now verifies the signed owner binding and requires the owner’s local Pipe.
+- Updated Go to 1.26.12, go-libp2p to v0.49.0 and Pion DTLS v3 to v3.1.16; added `make audit` and release provenance attestations.
+- New macOS/Linux process fingerprints do not persist command arguments. If process identity cannot be checked, lifecycle commands preserve the run. Stop old processes before upgrading; historical rows and backups are not sanitized. Protocol 2.1 and schema 14 are unchanged.
+- Installation fails before extraction if the default checksum verification cannot complete; inherited `TUBO_VERIFY_CHECKSUM=0` no longer disables it. Updated HTTP quickstart, isolated integration cleanup and production receiving-boundary tests.
+- The existing public bootstrap still expires on 2027-02-23 at 00:00 UTC. Release builds require more than 30 days remaining; this change does not rotate production trust.
+
 ## [v0.13.0] — first architecture-driven release
 
 
