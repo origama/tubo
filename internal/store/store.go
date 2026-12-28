@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -1186,6 +1185,7 @@ func (s *Store) AcquireScopeSyncLease(ctx context.Context, scope, holderRef, pro
 		return ScopeSyncLease{}, false, err
 	}
 	now = now.UTC()
+	processIdentity = privateIdentity(processIdentity)
 	lease := ScopeSyncLease{Scope: scope, HolderRef: holderRef, ProcessIdentity: processIdentity, Token: token, AcquiredAt: now, RenewedAt: now, ExpiresAt: now.Add(ttl), Active: true}
 	result, err := s.db.ExecContext(ctx, `INSERT INTO scope_sync_leases(scope,holder_ref,holder_process_identity,lease_token,acquired_at,renewed_at,expires_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(scope) DO UPDATE SET holder_ref=excluded.holder_ref,holder_process_identity=excluded.holder_process_identity,lease_token=excluded.lease_token,acquired_at=excluded.acquired_at,renewed_at=excluded.renewed_at,expires_at=excluded.expires_at WHERE scope_sync_leases.expires_at<=excluded.acquired_at`, scope, holderRef, processIdentity, token, lease.AcquiredAt.Format(time.RFC3339Nano), lease.RenewedAt.Format(time.RFC3339Nano), lease.ExpiresAt.Format(time.RFC3339Nano))
 	if err != nil {
@@ -1517,21 +1517,6 @@ func (s *Store) RecordInScope(ctx context.Context, scope, pipeID string) (Record
 	return value, err
 }
 
-func ProcessIdentity(pid int) (string, error) {
-	if pid <= 0 {
-		return "", errors.New("invalid pid")
-	}
-	output, err := exec.Command("ps", "-o", "lstart=", "-o", "command=", "-p", fmt.Sprint(pid)).Output()
-	if err != nil {
-		return "", err
-	}
-	identity := strings.TrimSpace(string(output))
-	if identity == "" {
-		return "", errors.New("process not found")
-	}
-	return fmt.Sprintf("%d:%s", pid, identity), nil
-}
-
 func (s *Store) ReserveRun(ctx context.Context, ref, kind string) error {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	_, err := s.db.ExecContext(ctx, `INSERT INTO runs(primary_ref,kind,pid,process_identity,source,status,peer_id,address,started_at,updated_at) VALUES(?,?,0,'','foreground','starting','','',?,?)`, ref, kind, now, now)
@@ -1554,6 +1539,8 @@ func (s *Store) PutRun(ctx context.Context, v Run) error {
 			return fmt.Errorf("capture process identity: %w", err)
 		}
 		v.ProcessIdentity = identity
+	} else {
+		v.ProcessIdentity = privateIdentity(v.ProcessIdentity)
 	}
 	now := time.Now().UTC()
 	if v.StartedAt.IsZero() {
@@ -1571,6 +1558,7 @@ func (s *Store) Run(ctx context.Context, ref string) (Run, error) {
 		return v, fmt.Errorf("%w: %s", domain.ErrNotFound, ref)
 	}
 	if err == nil {
+		v.ProcessIdentity = runIdentity(v.PID, v.ProcessIdentity)
 		v.StartedAt, _ = time.Parse(time.RFC3339Nano, started)
 		v.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updated)
 	}
@@ -1589,6 +1577,7 @@ func (s *Store) Runs(ctx context.Context) ([]Run, error) {
 		if err := rows.Scan(&v.PrimaryRef, &v.Kind, &v.PID, &v.ProcessIdentity, &v.Source, &v.Status, &v.PeerID, &v.Address, &a, &b); err != nil {
 			return nil, err
 		}
+		v.ProcessIdentity = runIdentity(v.PID, v.ProcessIdentity)
 		v.StartedAt, _ = time.Parse(time.RFC3339Nano, a)
 		v.UpdatedAt, _ = time.Parse(time.RFC3339Nano, b)
 		out = append(out, v)

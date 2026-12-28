@@ -194,6 +194,7 @@ func (a App) inspect(ctx context.Context, state *store.Store, f flags) error {
 		if runErr != nil {
 			return withTry(fmt.Errorf("not_found: %s has no live runtime", raw), "check 'tubo ps' and the resource's config")
 		}
+		run.Status = localPipeStatus(run, nil)
 		if f.bools["json"] {
 			return json.NewEncoder(a.Out).Encode(run)
 		}
@@ -471,8 +472,15 @@ func (a App) doctor(ctx context.Context, state *store.Store, f flags) error {
 	add("state:runs", runErr)
 	if runErr == nil {
 		for _, run := range runs {
-			identity, identityErr := store.ProcessIdentity(run.PID)
-			if identityErr != nil || identity != run.ProcessIdentity {
+			status := localPipeStatus(run, nil)
+			if status == "stopped" || status == "starting" {
+				continue
+			}
+			if status == "unknown" {
+				add("run:"+run.PrimaryRef, errors.New("process identity unavailable"))
+				continue
+			}
+			if status == "stale" {
 				add("run:"+run.PrimaryRef, errors.New("stale process identity"))
 				continue
 			}
@@ -639,30 +647,85 @@ func (a App) logs(ctx context.Context, state *store.Store, f flags) error {
 	}
 }
 
-func stopRunAndWait(ctx context.Context, state *store.Store, ref string) error {
+// Only false, nil proves the registered process no longer owns this PID.
+func matchRunIdentity(run store.Run, identity string, lookupErr error) (bool, error) {
+	if errors.Is(lookupErr, store.ErrProcessGone) {
+		return false, nil
+	}
+	if lookupErr != nil || identity == "" || run.ProcessIdentity == "" || run.ProcessIdentity == store.UnverifiedProcessIdentity {
+		return false, fmt.Errorf("conflict: cannot verify process identity for %s; preserving run", run.PrimaryRef)
+	}
+	return identity == run.ProcessIdentity, nil
+}
+
+func runProcessLive(run store.Run) (bool, error) {
+	if run.PID == 0 && run.Status == "stopped" {
+		return false, nil
+	}
+	identity, err := store.ProcessIdentity(run.PID)
+	return matchRunIdentity(run, identity, err)
+}
+
+func prepareRunStart(ctx context.Context, state *store.Store, ref string, reuseReady bool) (store.Run, error) {
+	if err := supervisorAllowsCurrentSource(ctx, state, ref); err != nil {
+		return store.Run{}, err
+	}
 	run, err := state.Run(ctx, ref)
+	if errors.Is(err, domain.ErrNotFound) {
+		return store.Run{}, nil
+	}
+	if err != nil {
+		return store.Run{}, err
+	}
+	if run.Status == "starting" {
+		return store.Run{}, fmt.Errorf("conflict: %s is already starting", ref)
+	}
+	live, err := runProcessLive(run)
+	if err != nil {
+		return store.Run{}, err
+	}
+	if !live {
+		return store.Run{}, state.DeleteRun(ctx, ref)
+	}
+	if run.Status == "ready" && reuseReady {
+		return run, nil
+	}
+	if run.Status == "degraded" {
+		return store.Run{}, degradedRunError(ref)
+	}
+	return store.Run{}, withTry(fmt.Errorf("conflict: %s is already running", ref), "stop it first: tubo stop "+ref)
+}
+
+func signalRun(run store.Run) error {
+	live, err := runProcessLive(run)
 	if err != nil {
 		return err
 	}
-	identity, identityErr := store.ProcessIdentity(run.PID)
-	if identityErr != nil {
-		return fmt.Errorf("not_found: process for %s is not running", ref)
-	}
-	if run.ProcessIdentity == "" || identity != run.ProcessIdentity {
+	if !live {
 		return errors.New("conflict: stale process identity; refusing to signal PID")
 	}
 	process, err := os.FindProcess(run.PID)
 	if err != nil {
 		return err
 	}
-	if err := process.Signal(os.Interrupt); err != nil {
+	return process.Signal(os.Interrupt)
+}
+
+func stopRunAndWait(ctx context.Context, state *store.Store, run store.Run) error {
+	if err := signalRun(run); err != nil {
 		return err
 	}
+	if err := waitForRunExit(ctx, run); err != nil {
+		return err
+	}
+	return state.DeleteRun(ctx, run.PrimaryRef)
+}
+
+func waitForRunExit(ctx context.Context, run store.Run) error {
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
-		current, err := store.ProcessIdentity(run.PID)
-		if err != nil || current != run.ProcessIdentity {
-			return state.DeleteRun(ctx, ref)
+		if live, err := runProcessLive(run); err != nil || !live {
+			return err
 		}
 		select {
 		case <-ctx.Done():
@@ -686,14 +749,17 @@ func (a App) restart(ctx context.Context, state *store.Store, f flags) error {
 		return err
 	}
 	if run, err := state.Run(ctx, ref); err == nil {
-		identity, identityErr := store.ProcessIdentity(run.PID)
-		if identityErr == nil && identity == run.ProcessIdentity {
-			if err := stopRunAndWait(ctx, state, ref); err != nil {
-				return err
-			}
-		} else if err := state.DeleteRun(ctx, ref); err != nil {
+		live, err := runProcessLive(run)
+		if err != nil {
 			return err
 		}
+		if live {
+			if err := stopRunAndWait(ctx, state, run); err != nil {
+				return err
+			}
+		}
+	} else if !errors.Is(err, domain.ErrNotFound) {
+		return err
 	}
 	a.progressf("restarting %s...\n", ref)
 	run, err := a.startDetached(ctx, state, ref)
@@ -718,8 +784,12 @@ func staleRuns(ctx context.Context, state *store.Store) ([]string, error) {
 		stale := false
 		if run.PID <= 0 {
 			stale = run.Status == "stopped" || time.Since(run.UpdatedAt) > 30*time.Second
-		} else if identity, identityErr := store.ProcessIdentity(run.PID); identityErr != nil || identity != run.ProcessIdentity {
-			stale = true
+		} else {
+			live, err := runProcessLive(run)
+			if err != nil {
+				return removed, err
+			}
+			stale = !live
 		}
 		if stale {
 			if err := state.DeleteRun(ctx, run.PrimaryRef); err != nil {
@@ -751,18 +821,22 @@ func (a App) remove(ctx context.Context, state *store.Store, f flags) error {
 			return err
 		}
 		if run, runErr := state.Run(ctx, ref.String()); runErr == nil {
-			identity, identityErr := store.ProcessIdentity(run.PID)
-			live := identityErr == nil && identity == run.ProcessIdentity
+			live, err := runProcessLive(run)
+			if err != nil {
+				return err
+			}
 			if live && !f.bools["force"] {
 				return withTry(fmt.Errorf("conflict: %s is running", ref), "stop it first: tubo stop "+ref.String())
 			}
 			if live {
-				if err := stopRunAndWait(ctx, state, ref.String()); err != nil {
+				if err := stopRunAndWait(ctx, state, run); err != nil {
 					return err
 				}
 			} else if err := state.DeleteRun(ctx, ref.String()); err != nil {
 				return err
 			}
+		} else if !errors.Is(runErr, domain.ErrNotFound) {
+			return runErr
 		}
 		key, err := state.DeletePipe(ctx, ref.String())
 		if err != nil {
@@ -793,18 +867,7 @@ func (a App) stop(ctx context.Context, state *store.Store, f flags) error {
 	if err != nil {
 		return withTry(fmt.Errorf("not_found: %s is not running", ref), "start it first: tubo start "+ref)
 	}
-	identity, err := store.ProcessIdentity(run.PID)
-	if err != nil {
-		return fmt.Errorf("not_found: process for %s is not running", ref)
-	}
-	if run.ProcessIdentity == "" || identity != run.ProcessIdentity {
-		return errors.New("conflict: stale process identity; refusing to signal PID")
-	}
-	process, err := os.FindProcess(run.PID)
-	if err != nil {
-		return err
-	}
-	if err := process.Signal(os.Interrupt); err != nil {
+	if err := signalRun(run); err != nil {
 		return err
 	}
 	return a.emit(f.bools["json"], map[string]any{"ref": ref, "status": "stopping"}, ref+" stopping")

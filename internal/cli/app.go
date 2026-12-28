@@ -323,22 +323,8 @@ func (a App) keygenSwarm(f flags) error {
 }
 
 func (a App) startDetached(ctx context.Context, state *store.Store, ref string) (store.Run, error) {
-	if err := supervisorAllowsCurrentSource(ctx, state, ref); err != nil {
-		return store.Run{}, err
-	}
-	if existing, err := state.Run(ctx, ref); err == nil {
-		if existing.Status == "ready" {
-			identity, identityErr := store.ProcessIdentity(existing.PID)
-			if identityErr == nil && identity == existing.ProcessIdentity {
-				return existing, nil
-			}
-		}
-		if existing.Status == "starting" {
-			return store.Run{}, fmt.Errorf("conflict: %s is already starting", ref)
-		}
-		if err := state.DeleteRun(ctx, ref); err != nil {
-			return store.Run{}, err
-		}
+	if existing, err := prepareRunStart(ctx, state, ref, true); err != nil || existing.Status == "ready" {
+		return existing, err
 	}
 	if err := state.ReserveRun(ctx, ref, "pipe"); err != nil {
 		return store.Run{}, err
@@ -1051,23 +1037,13 @@ func (a App) currentTime() time.Time {
 	return time.Now().UTC()
 }
 
+func degradedRunError(ref string) error {
+	return withTry(fmt.Errorf("conflict: %s is already running but degraded", ref), "check its logs: tubo logs "+ref)
+}
+
 func reserveForeground(ctx context.Context, state *store.Store, ref, kind string) error {
-	if err := supervisorAllowsCurrentSource(ctx, state, ref); err != nil {
+	if _, err := prepareRunStart(ctx, state, ref, false); err != nil {
 		return err
-	}
-	if existing, err := state.Run(ctx, ref); err == nil {
-		if existing.Status == "ready" {
-			identity, identityErr := store.ProcessIdentity(existing.PID)
-			if identityErr == nil && identity == existing.ProcessIdentity {
-				return withTry(fmt.Errorf("conflict: %s is already running", ref), "stop it first: tubo stop "+ref)
-			}
-		}
-		if existing.Status == "starting" {
-			return fmt.Errorf("conflict: %s is already starting", ref)
-		}
-		if err := state.DeleteRun(ctx, ref); err != nil {
-			return err
-		}
 	}
 	return state.ReserveRun(ctx, ref, kind)
 }

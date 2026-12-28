@@ -84,12 +84,24 @@ func sessionPath(sessions []store.Session) (string, map[string]int) {
 }
 
 func localPipeStatus(run store.Run, err error) string {
-	if err != nil {
+	if errors.Is(err, domain.ErrNotFound) {
 		return "defined"
 	}
+	if err != nil {
+		return "unknown"
+	}
+	if run.Status == "starting" && run.PID == 0 && run.ProcessIdentity == "" {
+		if time.Since(run.UpdatedAt) > 30*time.Second {
+			return "stale"
+		}
+		return "starting"
+	}
 	if run.Status == "ready" || run.Status == "starting" || run.Status == "degraded" {
-		identity, identityErr := store.ProcessIdentity(run.PID)
-		if identityErr != nil || identity != run.ProcessIdentity {
+		live, err := runProcessLive(run)
+		if err != nil {
+			return "unknown"
+		}
+		if !live {
 			return "stale"
 		}
 	}
