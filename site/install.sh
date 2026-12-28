@@ -5,7 +5,7 @@ REPO="${TUBO_REPO:-origama/tubo}"
 INSTALL_DIR="${TUBO_INSTALL_DIR:-}"
 INSTALL_DIR_EXPLICIT=0
 VERSION="${TUBO_VERSION:-}"
-VERIFY_CHECKSUM="${TUBO_VERIFY_CHECKSUM:-1}"
+VERIFY_CHECKSUM=1
 
 usage() {
   cat <<'EOF'
@@ -18,7 +18,9 @@ Environment:
   TUBO_REPO              GitHub repository to install from. Default: origama/tubo
   TUBO_VERSION           Release tag to install, for example v0.1.3. Default: latest release
   TUBO_INSTALL_DIR       Destination directory. Default: writable tubo on PATH, otherwise $HOME/.local/bin
-  TUBO_VERIFY_CHECKSUM   Set to 0 to skip SHA256SUMS verification. Default: 1
+
+Checksum verification requires sha256sum or shasum. Only the explicit
+--no-verify flag disables it (unsafe).
 EOF
 }
 
@@ -66,6 +68,13 @@ need() {
 
 need curl
 need tar
+if [ "$VERIFY_CHECKSUM" = 1 ]; then
+  need awk
+  if ! command -v sha256sum >/dev/null 2>&1 && ! command -v shasum >/dev/null 2>&1; then
+    echo 'error: SHA-256 verification requires sha256sum or shasum' >&2
+    exit 1
+  fi
+fi
 
 raw_os="$(uname -s)"
 raw_arch="$(uname -m)"
@@ -127,6 +136,10 @@ if [ -z "$VERSION" ]; then
 fi
 
 case "$VERSION" in
+  *[!a-zA-Z0-9.+-]*)
+    echo 'error: invalid characters in release tag' >&2
+    exit 1
+    ;;
   v*.*.*) ;;
   *)
     echo "error: release version must look like vX.Y.Z, got: $VERSION" >&2
@@ -148,18 +161,27 @@ echo "Destination: ${INSTALL_DIR}"
 
 curl -fL "${base_url}/${asset}" -o "${tmp}/${asset}"
 
-if [ "$VERIFY_CHECKSUM" != "0" ]; then
+if [ "$VERIFY_CHECKSUM" = 1 ]; then
   curl -fL "${base_url}/SHA256SUMS.txt" -o "${tmp}/SHA256SUMS.txt"
-  (
-    cd "$tmp"
-    if command -v sha256sum >/dev/null 2>&1; then
-      grep " ${asset}$" SHA256SUMS.txt | sha256sum -c -
-    elif command -v shasum >/dev/null 2>&1; then
-      grep " ${asset}$" SHA256SUMS.txt | shasum -a 256 -c -
-    else
-      echo "warning: no sha256sum or shasum found; skipping checksum verification" >&2
-    fi
-  )
+  # Match the release workflow's exact two-space format. Never let the
+  # manifest choose which file the checksum utility reads.
+  expected="$(LC_ALL=C awk -v asset="$asset" '
+    NF != 2 || length($1) != 64 || $1 !~ /^[[:xdigit:]]+$/ || $0 != $1 "  " $2 { invalid = 1 }
+    $2 == asset { matches++; digest = tolower($1) }
+    END { if (invalid || matches != 1) exit 1; print digest }
+  ' "$tmp/SHA256SUMS.txt")" || {
+    echo "error: invalid SHA256SUMS.txt or missing/ambiguous checksum for $asset" >&2
+    exit 1
+  }
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual="$(sha256sum <"$tmp/$asset")"
+  else
+    actual="$(shasum -a 256 <"$tmp/$asset")"
+  fi
+  if [ "${actual%% *}" != "$expected" ]; then
+    echo "error: SHA-256 mismatch for $asset" >&2
+    exit 1
+  fi
 else
   echo "warning: checksum verification disabled" >&2
 fi

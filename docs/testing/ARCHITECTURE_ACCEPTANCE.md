@@ -80,6 +80,8 @@ Architecture effect: `internal/reachability` imports only the L1 host adapter (`
 
 This is **seam-only transitional** evidence: the canonical Scope-independent exact-Pipe Access Lease + Exact Pipe Authority remain issue #49 (6B). No prototype `authority.Token` is renamed/wrapped as the target lease; issue #49 removes the transitional remote-open path. `tests/verify-architecture.sh` fails if `serve.go` imports concrete authority/store or if the openauth contract carries a Scope/metadata map.
 
+**Supported-path regression evidence (after v0.13.0):** `go test ./internal/runtime -run 'TestAuthorizeOpen|TestEngineServe'` exercises the production `tunnelServer.serve` handshake over in-memory streams. `authorizeOpenOnly` is the sole L2 authorization decision for both Service and Pipe targets; the parallel test-only authorization/dial implementation was removed. Seven denial cases per target (including an error alongside an otherwise valid result) assert a generic terminal denial, no Session ID, zero Service dials and zero downstream opens. A fixed-time check rejects expiry equal to the decision time. Valid decisions permit one target open; an authorized but failed Service dial returns `target_unreachable`, not `authorization_denied`. This covers enforcement, not concrete L3 lease validation or a new architecture phase.
+
 ## Implemented evidence: A0 issue #59 (step 8A use-case boundary + narrow persistence ports)
 
 `go test ./internal/usecase ./internal/store -count=1`, `go test -race ./internal/usecase ./internal/store`, and the deterministic architecture guard (`make architecture`) prove the L4 use-case composition boundary and the durable/runtime separation foundation:
@@ -202,6 +204,10 @@ Evidence root: `/tmp/a0-10b-final/evidence` (manifest.txt, 37 files with sha256)
 ## Dependency-check correction (#76)
 
 Historical Step 9 package-edge evidence was invalid: a filesystem/import-prefix mix-up produced an empty graph. The corrected checker consumes `go list -deps -json`, preserves third-party imports, checks real direct and transitive edges, rejects missing protected packages, and fails closed on empty source selections. `real_graph_test.go` proves non-empty runtime edges and forbidden internal/third-party dependencies using actual temporary Go modules, plus semantic regex and comment behavior. Criterion 11 must be evaluated with this corrected checker; earlier PASS logs alone are not evidence. Mixed runtime packages remain protected only at their explicitly listed file seams.
+
+## P0 transport evidence correction
+
+Historical `path=relayed` rows and log lines, including Step 10B above, were hardcoded. They do not establish the payload route. Relay sockets plus endpoint byte symmetry can coexist with direct traffic. Preserve the HTTP and authorization results, but require new evidence for distributed path claims. `internal/node` now classifies the actual stream connection; `TestTransportPathLoopback` exercises direct TCP and Circuit Relay v2 on both ends. Runtime accounting observes the installed Carrier after authorization, outside Session byte flow. Local HTTP tests correlate path and bytes; separate distributed direct and relay-only proofs remain pending. No change to the authorization, protocol or phase gates.
 
 ## Shared safety expectations
 

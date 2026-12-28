@@ -18,5 +18,7 @@ jobs:
           go-version-file: go.mod
       - name: Verify local contracts
         run: make verify-local
+      - name: Audit CLI dependencies against the Go vulnerability database
+        run: make audit
       - name: Repository hygiene
         run: ./tests/verify-repo-hygiene.sh

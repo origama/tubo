@@ -761,9 +761,6 @@ func openLocalConnection(ctx context.Context, state *store.Store, h host.Host, r
 	_ = stream.SetDeadline(time.Time{})
 
 	sessionID := openResult.SessionID
-	session := store.Session{ID: sessionID, PipeRef: spec.Ref.String(), InitialTransportPath: "relayed", CurrentTransportPath: "relayed", StartedAt: time.Now().UTC()}
-	_ = state.PutSession(context.Background(), session)
-	runtimeInfof("session opened pipe=%s session=%s path=relayed", spec.Ref, sessionID)
 
 	// Re-grounded client data plane: an owner-bound Session owns the Carrier and
 	// the local application connection. The authorized OpenOK above must precede
@@ -789,12 +786,9 @@ func openLocalConnection(ctx context.Context, state *store.Store, h host.Host, r
 		return result
 	}
 	streamOwned = true
+	finish := beginSessionAccounting(ctx, state, spec.Ref.String(), sessionID, carrier)
 	sp.runClientSession()
-	in, out := sp.ByteCounts()
-	session.BytesIn = in
-	session.BytesOut = out
-	_ = state.PutSession(context.Background(), session)
-	runtimeInfof("session closed pipe=%s session=%s rx=%d tx=%d", spec.Ref, sessionID, in, out)
+	finish(sp.ByteCounts())
 	return result
 }
 
@@ -1186,9 +1180,6 @@ func runLocalPipeExact(
 				return
 			}
 			defer carrier.Close()
-			session := store.Session{ID: sessionID, PipeRef: spec.Ref.String(), InitialTransportPath: "relayed", CurrentTransportPath: "relayed", StartedAt: time.Now().UTC()}
-			_ = state.PutSession(context.Background(), session)
-			runtimeInfof("session opened pipe=%s session=%s path=relayed", spec.Ref, sessionID)
 			// The open path mirrors the scoped client: a successful authorized
 			// session is real recovery evidence and must move the run back to
 			// ready (a transient failure that set degraded earlier never keeps
@@ -1210,12 +1201,9 @@ func runLocalPipeExact(
 			if !sp.SetActiveCarrier(carrier) {
 				return
 			}
+			finish := beginSessionAccounting(ctx, state, spec.Ref.String(), sessionID, carrier)
 			sp.runClientSession()
-			in, out := sp.ByteCounts()
-			session.BytesIn = in
-			session.BytesOut = out
-			_ = state.PutSession(context.Background(), session)
-			runtimeInfof("session closed pipe=%s session=%s rx=%d tx=%d", spec.Ref, sessionID, in, out)
+			finish(sp.ByteCounts())
 		}(local)
 	}
 }

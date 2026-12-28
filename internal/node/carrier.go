@@ -11,6 +11,7 @@ import (
 	"time"
 
 	core "github.com/libp2p/go-libp2p/core/network"
+	ma "github.com/multiformats/go-multiaddr"
 )
 
 // Carrier is Session's raw full-duplex byte path. Implementations must expose
@@ -34,6 +35,29 @@ func (c *libp2pCarrier) Close() error                  { return c.stream.Close()
 func (c *libp2pCarrier) Reset() error                  { return c.stream.Reset() }
 func (c *libp2pCarrier) CloseWrite() error             { return c.stream.CloseWrite() }
 func (c *libp2pCarrier) SetDeadline(t time.Time) error { return c.stream.SetDeadline(t) }
+
+// TransportPath reports only the connection carrying this stream. A circuit
+// can include the relay's own TCP or QUIC hop, so it takes precedence.
+func TransportPath(carrier Carrier) string {
+	c, ok := carrier.(*libp2pCarrier)
+	if !ok || c == nil || c.stream == nil {
+		return "unknown"
+	}
+	conn := c.stream.Conn()
+	if conn == nil {
+		return "unknown"
+	}
+	path := "unknown"
+	for _, component := range conn.RemoteMultiaddr() {
+		switch component.Protocol().Code {
+		case ma.P_CIRCUIT:
+			return "relayed"
+		case ma.P_TCP, ma.P_QUIC, ma.P_QUIC_V1, ma.P_WEBRTC_DIRECT:
+			path = "direct"
+		}
+	}
+	return path
+}
 
 // WrapStream adapts an already-acquired authorized tunnel stream to Carrier at
 // the receiving boundary. The caller owns stream authentication/authorization

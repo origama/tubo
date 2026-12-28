@@ -166,7 +166,7 @@ type Resolver struct {
 }
 
 // DefaultResolver returns the resolver backed by the currently embedded
-// (empty) production trust set.
+// production trust set.
 func DefaultResolver() Resolver {
 	return Resolver{provide: defaultBootstrap}
 }
@@ -197,9 +197,7 @@ func (r Resolver) WithProvider(p *Provider) Resolver {
 // parsed into a Provider. Fail-closed on corrupt/missing/expired/not-yet-
 // valid/unpinned/wrong-role/wrong-peer bundle.
 func defaultBootstrap(context.Context) (*Provider, error) {
-	raw := bundle.MustProductionBundle()
-	roots := bundle.ProductionRoots()
-	b, err := bundle.ParseVerify(raw, roots, time.Now())
+	b, err := bundle.VerifyProduction(time.Now())
 	if err != nil {
 		return nil, fmt.Errorf("reachability: production bundle: %w", err)
 	}

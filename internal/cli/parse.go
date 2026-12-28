@@ -132,6 +132,25 @@ func parseCommand(spec *commandSpec, args []string) (flags, error) {
 	if err := enforceRequired(spec, f); err != nil {
 		return flags{}, err
 	}
+	if pin, present := f.values["expect-peer-id"]; present && pin == "" {
+		return flags{}, fmt.Errorf("invalid_input: --expect-peer-id requires a non-empty peer ID")
+	}
+	// Validate alternate credential sources before reading stdin or opening state.
+	if f.bools["token-stdin"] {
+		_, token := f.values["token"]
+		_, remote := f.values["remote"]
+		if token || remote {
+			return flags{}, fmt.Errorf("invalid_input: %s: --token-stdin cannot be combined with --token or --remote", spec.id())
+		}
+		if spec.id() == "revoke" {
+			if len(f.args) != 1 || f.args[0] != "invite" {
+				return flags{}, fmt.Errorf("invalid_input: use 'tubo revoke invite --token-stdin' without an id")
+			}
+			return f, nil
+		}
+	} else if spec.id() == "accept" && f.values["token"] == "" {
+		return flags{}, fmt.Errorf("invalid_input: accept: --token is required unless using --token-stdin; see 'accept --help'")
+	}
 	if len(f.args) < spec.minArgs || (spec.maxArgs >= 0 && len(f.args) > spec.maxArgs) {
 		return flags{}, positionalError(spec, f.args)
 	}

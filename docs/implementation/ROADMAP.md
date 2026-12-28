@@ -15,6 +15,23 @@
 - Do not preserve bad abstractions to minimize diff.
 - Prefer small coherent A0 PRs. Architecture Guardian decomposes A0 after preparation is accepted.
 
+## Current product priority — usable HTTP sharing with the released CLI (P0)
+
+The first user should be able to share a running HTTP service between two clean macOS/Linux installations, verify the response, reconnect and stop sharing. Use the existing Journey A path from v0.13.0 (`8180899`); no Scope, separate authority, private swarm key or SDK required. This is a product checklist for the supported path, not a new architecture phase or a change to A1's exit criteria.
+
+| Work | Evidence needed before calling it ready |
+|---|---|
+| P0.4 — Public bootstrap continuity | **Before 2027-02-23 00:00 UTC**, ship and verify updated clients with a new trusted root and signed bundle. Test the validity boundary, relay identity preservation and recovery. Restarting the relay alone cannot update clients. |
+| P0.2 — Supported builds | Rebuild with a supported Go patch, review network dependencies separately, verify published artifacts and old/new peer interoperability. |
+| P0.3 — Lifecycle | Repeated and interrupted integration runs leave no test daemons. Reconcile stale processes without replacing a live degraded run; characterize multiprocess SQLite startup ([#2](https://github.com/origama/tubo/issues/2)). |
+| P0.6 — First use | Follow the [quickstart](../../README.md#minimal-use-case-exact-sharing) without a second start or a blocked terminal. Test with five first-time users; target first response in under two minutes after installation. Keep invites out of logs and add an input option that avoids command-line arguments. |
+| P0.1 / P0.5 — Diagnostics | Distinguish listener readiness from successful traffic. Report direct, relayed or unknown from the actual stream, not the bootstrap address. Prove direct and relay-only paths separately and give actionable errors. |
+| P0.7 / P0.8 — Reliability | Verify restart, two lease renewals on new requests, revocation and cleanup. Characterize an open stream at expiry separately; do not promise uninterrupted SSH, WebSocket or long inference sessions. Run a longer soak only with explicit operator approval. |
+
+**P0 security hardening (development build):** offline bundle diagnostics, managed relay identity pinning, supported toolchain, dependency checks, installer verification, release attestations, private process fingerprints, exact invite input via stdin and denial tests through the receiving handler. These changes do not replace the [production root and bundle](../runbooks/PUBLIC_BOOTSTRAP.md), sanitize older databases, or prove deployment. The current bundle stops qualifying for a new release on 2027-01-24 UTC.
+
+See [Journey A acceptance](../testing/ARCHITECTURE_ACCEPTANCE.md#journey-a--zero-config-exact-share-a0). Passing an automated test does not establish usability for a first-time user.
+
 ## A0 — Layered Architecture Foundation
 
 **Goal:** Make composable authorized connectivity real before adding collaboration features.
@@ -92,6 +109,16 @@ Resume/carrier-replacement correctness, epoch, and no-replay hardening are defer
 **Dependencies:** A0 exit criteria; threat analysis for membership/revocation/discovery.
 
 **Exit criteria:** Scope is optional to connectivity; scoped discovery returns validated PipeRecord only; revocation/refresh freshness guarantees documented and tested; L1/L2 changes independently justified.
+
+## Future integration — embed Tubo in Go clients (deferred)
+
+**First consumer:** an existing Go client should accept an exact invite once, then open an authorized connection to that Pipe inside its own process. No installed `tubo` binary, subprocess, daemon or application-side TCP proxy should be required. This is a future API, not available in v0.13.0 and not a prerequisite for P0 or A1.
+
+- **E0 — Instance lifecycle.** Reuse L4 use cases with explicit per-instance storage, identity, logging and cancellation. The host application owns signals. Closing one instance must release its hosts, Sessions and storage without affecting a second instance.
+- **E1 — Client first.** A small public Go package outside `internal/` should expose durable acceptance and context-aware dialing as `net.Conn`, usable with `http.Transport.DialContext` for a specific destination. Never silently fall back to ordinary network dialing. Reuse the CLI's binding, renewal and receiving-boundary Access Lease checks; no separate security or wire protocol.
+- **E2 — Later consumers.** Consider embedded publishing and `net.Listener` only after a real server integration needs them. Keep libp2p, SQLite and internal runtime types private.
+
+**First proof:** a separate Go module talks to a CLI publisher, reopens after lease expiry and client restart without the invite, and is denied after revocation. Test two independent clients in one process and deterministic shutdown. Revisit scheduling after the CLI product milestone; do not move A1–A4 gates for this track.
 
 ## A2 — Private Infrastructure
 

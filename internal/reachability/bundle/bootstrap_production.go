@@ -27,17 +27,20 @@
 //   - Runtime trust-root and bundle rotation remains A2 work.
 //   - The embedded bundle expires 2027-02-23.
 //
-// The bundle references relay.tubo.click which currently runs prototype code
-// with a private swarm PSK. The relay software must be upgraded to
-// A0-compatible code (plain libp2p without swarm key) before the bundle can
-// be used in production. The prototype does NOT "reject the A0 bundle": the
-// bundle is locally verifiable; the connectivity failure is the prototype
-// private-network/swarm-PSK handshake incompatibility.
+// The public relay was upgraded in Step 10B. Local verification checks the
+// signed metadata only, not the availability of the live relay.
 package bundle
 
 import (
 	"embed"
+	"time"
 )
+
+// VerifyProduction applies the same pinned trust and time checks to runtime
+// resolution and offline diagnostics. Never return unverified metadata.
+func VerifyProduction(now time.Time) (*Bundle, error) {
+	return ParseVerify(MustProductionBundle(), ProductionRoots(), now)
+}
 
 //go:embed production_bundle.bin
 var productionBundleFS embed.FS

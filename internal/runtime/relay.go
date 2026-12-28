@@ -11,9 +11,9 @@ import (
 	"github.com/origama/tubo/internal/store"
 )
 
-func RunRelay(ctx context.Context, state *store.Store, listen, publicAddress, swarmKey string) error {
+func RunRelay(ctx context.Context, state *store.Store, listen, publicAddress, swarmKey, expectedPeerID string) error {
 	bandwidth := coremetrics.NewBandwidthCounter()
-	h, err := node.Open(ctx, node.Options{KeyFile: state.SecretPath("nodes", "relay-default.key"), SwarmKeyFile: swarmKey, Listen: listen, RelayService: true, BandwidthReporter: bandwidth})
+	h, err := node.Open(ctx, node.Options{KeyFile: state.SecretPath("nodes", "relay-default.key"), SwarmKeyFile: swarmKey, ExpectedPeerID: expectedPeerID, Listen: listen, RelayService: true, BandwidthReporter: bandwidth})
 	if err != nil {
 		return err
 	}

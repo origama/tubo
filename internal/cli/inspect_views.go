@@ -19,6 +19,7 @@ type inspectPipeView struct {
 	Kind              string              `json:"kind"`
 	Scope             string              `json:"scope,omitempty"`
 	Ingress           domain.PipeIngress  `json:"ingress"`
+	Listen            string              `json:"listen,omitempty"`
 	Target            string              `json:"target"`
 	Visibility        domain.Visibility   `json:"visibility,omitempty"`
 	Access            domain.AccessPolicy `json:"access,omitempty"`
@@ -86,13 +87,16 @@ func renderInspectPipe(out io.Writer, v inspectPipeView) error {
 	}
 	source := summaryString(v.TransportSummary, "source")
 	pathLine := path
-	if source != "" {
-		pathLine += " (" + source + ")"
+	switch source {
+	case "last_session":
+		pathLine += " (last session)"
+	case "none":
+		if v.Status == "ready" || v.Status == "degraded" {
+			pathLine += " (no session this run)"
+		}
 	}
-	sessions := "-"
-	if len(v.Sessions) > 0 {
-		sessions = fmt.Sprintf("%d", len(v.Sessions))
-	}
+	recent, _ := v.TransportSummary["recent_sessions"].(int)
+	sessions := fmt.Sprintf("%d this run, %d in recent history", recent, len(v.Sessions))
 	record := "-"
 	if v.RecordAge != "" {
 		record = v.RecordAge
@@ -108,6 +112,7 @@ func renderInspectPipe(out io.Writer, v inspectPipeView) error {
 		[2]string{"ID", v.ID},
 		[2]string{"Status", v.Status},
 		[2]string{"Ingress", string(v.Ingress.Kind)},
+		[2]string{"Listen", fmtOrDash(v.Listen)},
 		[2]string{"Target", v.Target},
 		[2]string{"Scope", scope},
 		[2]string{"Access", string(v.Access)},
@@ -136,7 +141,7 @@ func renderInspectRemotePipe(out io.Writer, v inspectRemotePipeView) error {
 		[2]string{"Status", v.Status},
 		[2]string{"Peer", v.PeerID},
 		[2]string{"Scope", v.Scope.String()},
-		[2]string{"Path", path},
+		[2]string{"Path", path + " (advertised)"},
 		[2]string{"Sessions", "-"},
 		[2]string{"Record", record},
 	)
@@ -231,10 +236,7 @@ func renderInspectOverlay(out io.Writer, value map[string]any) error {
 }
 
 func renderInspectSession(out io.Writer, value store.Session) error {
-	path := value.CurrentTransportPath
-	if path == "" {
-		path = value.InitialTransportPath
-	}
+	path := observedPath(value)
 	return renderLabeled(out,
 		[2]string{"Ref", "session/" + value.ID},
 		[2]string{"ID", value.ID},

@@ -3,7 +3,7 @@
 #
 # Scenario (real processes, real libp2p transport over a local relay):
 #   Host A: attach HTTP fixture (short lease TTL), share -> one-time invite.
-#   Host B: accept --token (persists durable binding; creates no Pipe/ingress),
+#   Host B: accept --token-stdin (persists durable binding; creates no Pipe/ingress),
 #           connect --remote <pipe-id> (no invite) -> local listener.
 #   Traffic verified; lease expires; connection reopened WITHOUT a new invite
 #   (renewal through the durable binding). Host B restarted cleanly with the
@@ -19,16 +19,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/tubo-journey-a-durable.XXXXXX")"
-PIDS=()
+source "$ROOT/tests/integration/lifecycle.sh"
 LEASE_TTL=3s
-
-cleanup() {
-  for pid in "${PIDS[@]}"; do kill "$pid" 2>/dev/null || true; done
-  sleep 0.2
-  for pid in "${PIDS[@]}"; do kill -9 "$pid" 2>/dev/null || true; done
-  rm -rf "$WORK"
-}
-trap cleanup EXIT INT TERM
 
 # ---- Ports ----
 read -r RELAY_PORT HTTP_PORT CLIENT_PORT < <(python3 - <<'PY'
@@ -43,14 +35,6 @@ PY
 # ---- Build ----
 mkdir -p "$WORK/bin"
 (cd "$ROOT" && go build -o "$WORK/bin/tubo" ./cmd/tubo && go build -o "$WORK/bin/http" ./cmd/test-http-server) 2>&1
-T="$WORK/bin/tubo"
-
-start_bg() {
-  local home="$1" log="$2"; shift 2
-  env TUBO_HOME="$home" "$@" >"$WORK/$log.log" 2>&1 &
-  local pid="$!"
-  PIDS+=("$pid")
-}
 
 wait_port() {
   local port="$1" label="$2"
@@ -110,10 +94,10 @@ INVITE="$(printf '%s' "$SHARE_JSON" | python3 -c 'import json,sys; print(json.lo
 if [[ -z "$INVITE" || -z "$PIPE_ID" ]]; then echo "FAIL: share metadata" >&2; exit 1; fi
 echo "OK: Host A shared pipe $PIPE_ID"
 
-echo "=== 3. Host B: accept --token (durable binding, NO pipe/ingress) ==="
+echo "=== 3. Host B: accept --token-stdin (durable binding, NO pipe/ingress) ==="
 HOST_B="$WORK/host-b"; mkdir -p "$HOST_B"
 env TUBO_HOME="$HOST_B" "$T" join overlay --relay "$RELAY" --swarm-key "$WORK/swarm.key" --force-reachability private --json >/dev/null
-ACCEPT_JSON="$(env TUBO_HOME="$HOST_B" "$T" accept --token "$INVITE" --json 2>"$WORK/accept.err")"
+ACCEPT_JSON="$(printf '%s\n' "$INVITE" | env TUBO_HOME="$HOST_B" "$T" accept --token-stdin --json 2>"$WORK/accept.err")"
 ACCEPTED_PIPE="$(printf '%s' "$ACCEPT_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["remote_pipe_id"])')"
 if [[ "$ACCEPTED_PIPE" != "$PIPE_ID" ]]; then echo "FAIL: accepted pipe $ACCEPTED_PIPE != $PIPE_ID" >&2; exit 1; fi
 # Accept must not have created any local Pipe/ingress.
@@ -128,8 +112,7 @@ echo "OK: Host B accepted $ACCEPTED_PIPE; no local Pipe/ingress created"
 echo "=== 4. Host B: connect --remote (no invite) and verify traffic ==="
 OUTPUT="$(env TUBO_HOME="$HOST_B" TUBO_LOG_LEVEL=info "$T" connect --remote "$PIPE_ID" --local "127.0.0.1:$CLIENT_PORT" --name west -d --json 2>/dev/null || true)"
 if [[ -z "$OUTPUT" ]]; then echo "FAIL: connect --remote produced no output" >&2; cat "$HOST_B/logs/"*.log 2>/dev/null | tail -20 >&2; exit 1; fi
-WEST_PID="$(printf '%s' "$OUTPUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["pid"])')"
-PIDS+=("$WEST_PID")
+printf '%s' "$OUTPUT" | python3 -c 'import json,sys; run=json.load(sys.stdin); assert run["pid"] > 0 and run["ref"] == "pipe/west"'
 wait_json "$HOST_B" "'$T' inspect pipe/west --json" "value['status']=='ready'" >/dev/null
 wait_port "$CLIENT_PORT" "west listener"
 if ! probe; then echo "FAIL: first hop through --remote failed" >&2; exit 1; fi
@@ -157,18 +140,23 @@ if ! probe; then echo "FAIL: reopen after lease expiry failed (renewal did not r
 echo "OK: expire + reopen exercised exact renewal ($BEFORE -> $AFTER)"
 
 echo "=== 6. clean Host B restart: same TUBO_HOME, NO invite, access reacquired ==="
-env TUBO_HOME="$HOST_B" "$T" stop pipe/west --json >/dev/null 2>&1 || true
-kill -9 "$WEST_PID" 2>/dev/null || true
-sleep 0.5
+stop_pipe "$HOST_B" pipe/west
 if ! env TUBO_HOME="$HOST_B" TUBO_LOG_LEVEL=info "$T" start pipe/west -d --json >/dev/null 2>"$WORK/restart-b.err"; then
   echo "FAIL: Host B restart" >&2; cat "$WORK/restart-b.err" >&2; exit 1
 fi
-wait_port "$CLIENT_PORT" "west listener (restarted)"
+# Before any TCP probe the old history must not imply a new traversal.
+env TUBO_HOME="$HOST_B" "$T" inspect pipe/west --json | python3 -c '
+import json, sys
+view = json.load(sys.stdin)
+assert view["status"] == "ready" and view["sessions"]
+summary = view["transport_summary"]
+assert summary["current"] == "unknown" and summary["source"] == "none" and summary["recent_sessions"] == 0
+print("OK: restart retained history without claiming a new Session")'
 if ! probe; then echo "FAIL: post-restart traffic (no invite supplied)" >&2; cat "$HOST_B/logs/"*.log 2>/dev/null | tail -20 >&2; exit 1; fi
 echo "OK: Host B clean restart reacquired access from the durable binding (no invite)"
 
 echo "=== 7. owner restart: authoritative accepted state survives ==="
-env TUBO_HOME="$HOST_A" "$T" stop pipe/origin --json >/dev/null 2>&1 || true
+stop_pipe "$HOST_A" pipe/origin
 env TUBO_HOME="$HOST_A" TUBO_EXACT_LEASE_TTL="$LEASE_TTL" TUBO_LOG_LEVEL=info "$T" start pipe/origin -d --json >/dev/null 2>"$WORK/restart-a.err"
 wait_json "$HOST_A" "'$T' inspect pipe/origin --json" "value['status']=='ready'" >/dev/null
 sleep 4   # let Host B's cached 3s lease expire so the next open must renew
@@ -190,16 +178,16 @@ echo "OK: revocation denied renewal; no new Pipe open; endpoint unreachable"
 
 # ---- invite JTI helper: decode base64url JSON and print a field ----
 invite_field() {
-  python3 - "$1" "$2" <<'PYINV'
+  printf '%s' "$1" | python3 -c '
 import base64, json, sys
-raw = sys.argv[1]
+raw = sys.stdin.read()
 raw += "=" * (-len(raw) % 4)
 try:
     value = json.loads(base64.urlsafe_b64decode(raw))
-    print(value.get(sys.argv[2], ""))
+    print(value.get(sys.argv[1], ""))
 except Exception:
     print("")
-PYINV
+' "$2"
 }
 
 echo "=== 9. post-revocation re-authorization: fresh invite at new epoch restores access ==="
@@ -209,7 +197,7 @@ SHARE2_JSON="$(env TUBO_HOME="$HOST_A" "$T" share pipe/origin --json --quiet 2>/
 INVITE2="$(printf '%s' "$SHARE2_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["invite"])')"
 if [[ -z "$INVITE2" ]]; then echo "FAIL: second share" >&2; exit 1; fi
 # Re-accept on Host B: same recipient identity and same durable remote Pipe.
-ACCEPT2_JSON="$(env TUBO_HOME="$HOST_B" "$T" accept --token "$INVITE2" --json 2>"$WORK/accept2.err")"
+ACCEPT2_JSON="$(printf '%s\n' "$INVITE2" | env TUBO_HOME="$HOST_B" "$T" accept --token-stdin --json 2>"$WORK/accept2.err")"
 ACCEPTED2="$(printf '%s' "$ACCEPT2_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["remote_pipe_id"])')"
 if [[ "$ACCEPTED2" != "$PIPE_ID" ]]; then echo "FAIL: re-accepted pipe $ACCEPTED2 != $PIPE_ID" >&2; exit 1; fi
 # Wait past the previous 3s lease fence: the new-epoch accepted relationship
@@ -237,7 +225,7 @@ echo "=== 10. multi-invite determinism: obsolete invite revocation vs current ==
 # authoritative current relationship (deterministic per pipe+recipient).
 SHARE3_JSON="$(env TUBO_HOME="$HOST_A" "$T" share pipe/origin --json --quiet 2>/dev/null)"
 INVITE3="$(printf '%s' "$SHARE3_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["invite"])')"
-if env TUBO_HOME="$HOST_B" "$T" accept --token "$INVITE3" --json >/dev/null 2>"$WORK/accept3.err"; then
+if printf '%s\n' "$INVITE3" | env TUBO_HOME="$HOST_B" "$T" accept --token-stdin --json >/dev/null 2>"$WORK/accept3.err"; then
   echo "OK: third invite accepted by the same recipient"
 else
   echo "FAIL: third invite accept" >&2; exit 1
@@ -269,6 +257,9 @@ if probe; then
   exit 1
 fi
 echo "OK: obsolete invite revocation harmless; current invite revocation denies renewal"
+
+stop_pipe "$HOST_B" pipe/west
+stop_pipe "$HOST_A" pipe/origin
 
 echo ""
 echo "[integration] Journey A durable binding PASS (expiry + restart + owner restart + revoke + re-authorize + multi-invite determinism)"

@@ -7,23 +7,13 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/tubo-journey-a.XXXXXX")"
-PIDS=()
-FAILED=0
-
-cleanup() {
-  for pid in "${PIDS[@]}"; do kill "$pid" 2>/dev/null || true; done
-  sleep 0.2
-  for pid in "${PIDS[@]}"; do kill -9 "$pid" 2>/dev/null || true; done
-  rm -rf "$WORK"
-}
-
-trap cleanup EXIT INT TERM
+source "$ROOT/tests/integration/lifecycle.sh"
 
 # ---- Port allocation ----
-read -r RELAY_PORT HTTP_PORT CLIENT_PORT < <(python3 - <<'PY'
+read -r RELAY_PORT HTTP_PORT < <(python3 - <<'PY'
 import socket
 ports=[]
-for _ in range(3):
+for _ in range(2):
     s=socket.socket(); s.bind(('127.0.0.1',0)); ports.append(s.getsockname()[1]); s.close()
 print(*ports)
 PY
@@ -32,15 +22,6 @@ PY
 # ---- Build binaries ----
 mkdir -p "$WORK/bin"
 (cd "$ROOT" && go build -o "$WORK/bin/tubo" ./cmd/tubo && go build -o "$WORK/bin/http" ./cmd/test-http-server) 2>&1
-T="$WORK/bin/tubo"
-
-# ---- Helper: start a background process ----
-start_bg() {
-  local home="$1" log="$2"; shift 2
-  env TUBO_HOME="$home" "$@" >"$WORK/$log.log" 2>&1 &
-  local pid="$!"
-  PIDS+=("$pid")
-}
 
 # ---- Helper: wait for a TCP port ----
 wait_port() {
@@ -123,7 +104,7 @@ echo "OK: Host B joined overlay"
 # pipe, starts daemon.
 # stderr (progress/hints) is captured separately: --json stdout must be exactly
 # one parseable JSON value.
-OUTPUT="$(env TUBO_HOME="$HOST_B" "$T" connect --token "$INVITE" --local "127.0.0.1:$CLIENT_PORT" --name west -d --json 2>"$WORK/connect-hb.err" || true)"
+OUTPUT="$(printf '%s\n' "$INVITE" | env TUBO_HOME="$HOST_B" "$T" connect --token-stdin --local 127.0.0.1:0 --name west -d --json 2>"$WORK/connect-hb.err" || true)"
 if [[ -z "$OUTPUT" ]]; then
   echo "FAIL: connect produced no output" >&2
   ls -la "$HOST_B/logs/" 2>/dev/null >&2 || true
@@ -137,29 +118,28 @@ if ! printf '%s' "$OUTPUT" | python3 -c 'import json,sys; json.load(sys.stdin)' 
   exit 1
 fi
 CONNECT_PID="$(printf '%s' "$OUTPUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["pid"])')"
-PIDS+=("$CONNECT_PID")
 # The friendly name must produce a stable local Pipe ref.
 ref="$(printf '%s' "$OUTPUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["ref"])')"
 if [[ "$ref" != "pipe/west" ]]; then
   echo "FAIL: connect --name ref = $ref, want pipe/west" >&2; exit 1
 fi
-wait_json "$HOST_B" "'$T' inspect pipe/west --json" "value['status']=='ready'" >/dev/null
-echo "OK: Host B connect daemon pid=$CONNECT_PID ref=$ref"
-
-# Wait for the local listener to be ready.
-wait_port "$CLIENT_PORT" "client listener" || {
-  echo "--- Host B logs ---"
-  ls -la "$HOST_B/logs/" 2>/dev/null || true
-  cat "$HOST_B/logs/"*.log 2>/dev/null | head -50 || true
-  exit 1
-}
-echo "OK: client listener ready on port $CLIENT_PORT"
+CLIENT_PORT="$(printf '%s' "$OUTPUT" | python3 -c '
+import json,sys
+host, port = json.load(sys.stdin)["local"].rsplit(":", 1)
+assert host == "127.0.0.1" and 0 < int(port) < 65536
+print(int(port))')"
+# Do not probe with a TCP connect: that would itself open a Session.
+wait_json "$HOST_B" "'$T' inspect pipe/west --json" "value['status']=='ready' and value['listen']=='127.0.0.1:$CLIENT_PORT' and value['ingress']['listen']=='127.0.0.1:0' and value['transport_summary']['source']=='none'"
+for home in "$HOST_A" "$HOST_B"; do
+  wait_json "$home" "'$T' ps --json" "value['items'][0]['path']=='unknown' and value['items'][0]['sessions']==0"
+done
+echo "OK: $ref pid=$CONNECT_PID port=$CLIENT_PORT ready without Session"
 
 # ============================================================
 # 4. HTTP request through the tunnel
 # ============================================================
 echo "--- Step 4: HTTP request through tunnel"
-RESPONSE="$(curl -fsS -X POST -H 'X-Tubo-Test: integration' --data 'hello-world' "http://127.0.0.1:$CLIENT_PORT/v1/check?from=journey-a" 2>/dev/null)"
+RESPONSE="$(curl --noproxy '*' --max-time 20 -fsS -X POST -H 'X-Tubo-Test: integration' --data 'hello-world' "http://127.0.0.1:$CLIENT_PORT/v1/check?from=journey-a" 2>/dev/null)"
 if [[ -z "$RESPONSE" ]]; then
   echo "FAIL: tunnel request returned empty" >&2; exit 1
 fi
@@ -173,6 +153,36 @@ assert value['headers'].get('X-Tubo-Test') == ['integration'], f'headers: {value
 assert base64.b64decode(value['body_b64']) == b'hello-world', f'body: {value[\"body_b64\"]}'
 print('OK: HTTP request through tunnel verified')
 "
+
+# Correlate one real stream on both ends after accounting has settled.
+check_session() {
+  local home="$1" pipe="$2" label="$3"
+  wait_json "$home" "'$T' inspect '$pipe' --json" "value['sessions'][0]['bytes_in']>0 and value['sessions'][0]['bytes_out']>0"
+  env TUBO_HOME="$home" "$T" inspect "$pipe" --json >"$WORK/$label-inspect.json"
+  env TUBO_HOME="$home" "$T" ps --json >"$WORK/$label-ps.json"
+}
+check_session "$HOST_A" pipe/origin owner
+check_session "$HOST_B" pipe/west client
+python3 - "$WORK" <<'PY'
+import json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+def observed(side):
+    view = json.loads((root / (side+'-inspect.json')).read_text())
+    run, = json.loads((root / (side+'-ps.json')).read_text())['items']
+    session, = view['sessions']
+    summary = view['transport_summary']
+    path = session['initial_transport_path']
+    assert path in ('direct', 'relayed')
+    assert session['current_transport_path'] == summary['current'] == run['path'] == path
+    assert summary['source'] == run['path_source'] == 'last_session'
+    assert summary['session_counts'] == {path: 1} and run['sessions'] == 1
+    return session
+owner, client = observed('owner'), observed('client')
+assert owner['id'] == client['id']
+assert owner['current_transport_path'] == client['current_transport_path']
+assert owner['bytes_in'] == client['bytes_out'] and owner['bytes_out'] == client['bytes_in']
+print('OK: matching Session, byte counters and path:', client['current_transport_path'])
+PY
 
 # ============================================================
 # 5. Large body test
@@ -207,11 +217,12 @@ echo "OK: invalid invite rejected"
 # 7. Negative: tampered invite
 # ============================================================
 echo "--- Step 7: Negative - tampered invite"
-TAMPERED="${INVITE:0:${#INVITE}-1}X"
+# Always change a byte, regardless of the original final base64 character.
+TAMPERED="X${INVITE:1}"
 HOST_TAMPER="$WORK/host-tamper"
 mkdir -p "$HOST_TAMPER"
 env TUBO_HOME="$HOST_TAMPER" "$T" join overlay --relay "$RELAY" --swarm-key "$WORK/swarm.key" --force-reachability private --json >/dev/null
-if env TUBO_HOME="$HOST_TAMPER" "$T" connect --token "$TAMPERED" --local "127.0.0.1:0" -d --json 2>"$WORK/tamper-connect.err"; then
+if printf '%s\n' "$TAMPERED" | env TUBO_HOME="$HOST_TAMPER" "$T" connect --token-stdin --local "127.0.0.1:0" -d --json 2>"$WORK/tamper-connect.err"; then
   echo "FAIL: tampered invite accepted" >&2; exit 1
 fi
 if ! grep -q "authorization_denied" "$WORK/tamper-connect.err" 2>/dev/null && ! grep -q "invalid" "$WORK/tamper-connect.err" 2>/dev/null; then
@@ -223,9 +234,9 @@ echo "OK: tampered invite rejected"
 # 8. Cleanup
 # ============================================================
 echo "--- Step 8: Cleanup"
-kill -9 "$CONNECT_PID" 2>/dev/null || true
-sleep 0.2
-echo "OK: cleanup done"
+stop_pipe "$HOST_B" pipe/west
+stop_pipe "$HOST_A" pipe/origin
+echo "OK: both Pipes stopped"
 
 echo ""
 echo "[integration] Journey A private-http PASS"

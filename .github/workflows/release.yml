@@ -12,7 +12,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-assets-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
@@ -25,6 +25,7 @@ jobs:
       tag: ${{ steps.vars.outputs.tag }}
       version: ${{ steps.vars.outputs.version }}
       commit: ${{ steps.vars.outputs.commit }}
+      tag_object: ${{ steps.vars.outputs.tag_object }}
       build_date: ${{ steps.vars.outputs.build_date }}
     steps:
       - uses: actions/checkout@v4
@@ -43,13 +44,10 @@ jobs:
             TAG="$GITHUB_REF_NAME"
           fi
 
-          case "$TAG" in
-            v*.*.*) ;;
-            *)
-              echo "::error::release tag must match vX.Y.Z"
-              exit 1
-              ;;
-          esac
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ || "$GITHUB_REF" != "refs/tags/$TAG" ]]; then
+            echo "::error::run from the matching release tag (vX.Y.Z)"
+            exit 1
+          fi
 
           git fetch --force --tags origin
           if ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
@@ -58,12 +56,16 @@ jobs:
           fi
 
           VERSION="${TAG#v}"
-          COMMIT="$(git rev-list -n 1 "$TAG")"
+          TAG_OBJECT="$(git rev-parse "refs/tags/$TAG")"
+          COMMIT="$(git rev-parse "$TAG_OBJECT^{commit}")"
+          test "$COMMIT" = "$(git rev-parse HEAD)" || { echo '::error::tag changed'; exit 1; }
+          test "$COMMIT" = "$(git rev-parse "$GITHUB_SHA^{commit}")" || { echo '::error::unexpected event commit'; exit 1; }
           BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "commit=$COMMIT" >> "$GITHUB_OUTPUT"
+          echo "tag_object=$TAG_OBJECT" >> "$GITHUB_OUTPUT"
           echo "build_date=$BUILD_DATE" >> "$GITHUB_OUTPUT"
 
   build:
@@ -88,7 +90,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: refs/tags/${{ needs.prepare.outputs.tag }}
+          ref: ${{ needs.prepare.outputs.commit }}
           fetch-depth: 0
 
       - name: Set up Go
@@ -122,12 +124,25 @@ jobs:
             -o "$STAGE_DIR/$BIN" \
             ./cmd/tubo
 
+          # Run the scanner on the runner, not the target platform.
+          env -u GOOS -u GOARCH go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -mode=binary "$STAGE_DIR/$BIN"
+
           if [ "$GOOS" = "linux" ] && [ "$GOARCH" = "amd64" ]; then
             VERSION_OUTPUT="$($STAGE_DIR/$BIN version)"
             printf '%s\n' "$VERSION_OUTPUT"
             grep -F "tubo $TAG" <<<"$VERSION_OUTPUT"
             grep -F "protocol 2.1" <<<"$VERSION_OUTPUT"
             grep -F "$COMMIT" <<<"$VERSION_OUTPUT"
+            # Verify the trust material in the actual release binary. No live relay probe.
+            "$STAGE_DIR/$BIN" doctor --bootstrap-only --json | python3 -c '
+          import datetime as dt, json, sys
+          check, = json.load(sys.stdin)["checks"]
+          if check["name"] != "bootstrap" or not check.get("expires_at"):
+              sys.exit("missing or invalid public bootstrap")
+          expiry = dt.datetime.fromisoformat(check["expires_at"].replace("Z", "+00:00"))
+          if expiry <= dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=30):
+              sys.exit("replace the signed public bootstrap before releasing (<=30 days remaining)")
+          '
           fi
 
           tar -C "$DIST_ROOT" -czf "$DIST_ROOT/${NAME}.tar.gz" "$NAME"
@@ -143,6 +158,10 @@ jobs:
   checksums:
     needs: [prepare, build]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -157,6 +176,14 @@ jobs:
           find . -maxdepth 1 -type f -name '*.tar.gz' -printf '%f\n' | LC_ALL=C sort | xargs sha256sum > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      - name: Attest archives and checksum manifest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            release/*.tar.gz
+            release/SHA256SUMS.txt
+          create-storage-record: false
+
       - name: Upload checksums artifact
         uses: actions/upload-artifact@v4
         with:
@@ -167,6 +194,8 @@ jobs:
   publish:
     needs: [prepare, checksums]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -179,14 +208,27 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.prepare.outputs.tag }}
+          TAG_OBJECT: ${{ needs.prepare.outputs.tag_object }}
         run: |
           set -euo pipefail
 
+          # Compare the ref object itself, including annotated tags. Its peeled
+          # commit was pinned in prepare. Do not recreate a deleted tag.
+          verify_tag() {
+            local current
+            current="$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq '.object.sha')" || return 1
+            [[ -n "$TAG_OBJECT" && "$current" = "$TAG_OBJECT" ]] || {
+              echo '::error::release tag changed after preparation'
+              return 1
+            }
+          }
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists; replacing release assets"
           else
-            gh release create "$TAG" --title "$TAG" --generate-notes
+            verify_tag
+            gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes
           fi
 
+          verify_tag
           gh release upload "$TAG" release/* --clobber
           gh release view "$TAG" --json url --jq .url
