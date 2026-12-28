@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -15,23 +14,31 @@ import (
 // runtimeView is the JSON projection shared by ps and top. ps renders a
 // compact lifecycle subset; top renders the full metrics table.
 type runtimeView struct {
-	PrimaryRef      string  `json:"primary_ref"`
-	Kind            string  `json:"kind"`
-	PID             int     `json:"pid"`
-	Source          string  `json:"source"`
-	Status          string  `json:"status"`
-	PeerID          string  `json:"peer_id,omitempty"`
-	Address         string  `json:"address,omitempty"`
-	Sessions        int     `json:"sessions"`
-	BytesIn         int64   `json:"bytes_in"`
-	BytesOut        int64   `json:"bytes_out"`
-	NetworkBytesIn  int64   `json:"network_bytes_in"`
-	NetworkBytesOut int64   `json:"network_bytes_out"`
-	RateIn          float64 `json:"network_rate_in"`
-	RateOut         float64 `json:"network_rate_out"`
-	ConnectedPeers  int     `json:"connected_peers"`
-	OpenConnections int     `json:"open_connections"`
-	Path            string  `json:"path,omitempty"`
+	PrimaryRef      string     `json:"primary_ref"`
+	Kind            string     `json:"kind"`
+	PID             int        `json:"pid"`
+	Source          string     `json:"source"`
+	Status          string     `json:"status"`
+	PeerID          string     `json:"peer_id,omitempty"`
+	Address         string     `json:"address,omitempty"`
+	Sessions        int        `json:"sessions"`
+	BytesIn         int64      `json:"bytes_in"`
+	BytesOut        int64      `json:"bytes_out"`
+	NetworkSampleAt *time.Time `json:"network_sample_at,omitempty"`
+	NetworkBytesIn  int64      `json:"network_bytes_in"`
+	NetworkBytesOut int64      `json:"network_bytes_out"`
+	RateIn          float64    `json:"network_rate_in"`
+	RateOut         float64    `json:"network_rate_out"`
+	ConnectedPeers  int        `json:"connected_peers"`
+	OpenConnections int        `json:"open_connections"`
+	Path            string     `json:"path,omitempty"`
+	PathSource      string     `json:"path_source,omitempty"`
+}
+
+// Runtime telemetry is sampled once a second. No fresh sample is not the
+// same observation as a live host with zero connected peers.
+func currentSample(run store.Run, stats store.RuntimeStats, now time.Time) bool {
+	return !run.StartedAt.IsZero() && !stats.UpdatedAt.Before(run.StartedAt) && !stats.UpdatedAt.After(now) && now.Sub(stats.UpdatedAt) <= 3*time.Second
 }
 
 func runtimeViews(ctx context.Context, state *store.Store) ([]runtimeView, error) {
@@ -41,26 +48,22 @@ func runtimeViews(ctx context.Context, state *store.Store) ([]runtimeView, error
 	}
 	items := make([]runtimeView, 0, len(runs))
 	for _, run := range runs {
-		item := runtimeView{PrimaryRef: run.PrimaryRef, Kind: run.Kind, PID: run.PID, Source: run.Source, Status: run.Status, PeerID: run.PeerID, Address: run.Address}
+		item := runtimeView{PrimaryRef: run.PrimaryRef, Kind: run.Kind, PID: run.PID, Source: run.Source, Status: localPipeStatus(run, nil), PeerID: run.PeerID, Address: run.Address}
 		if run.Kind == "pipe" {
 			sessions, err := state.Sessions(ctx, run.PrimaryRef)
 			if err != nil {
 				return nil, err
 			}
+			sessions = runSessions(run, item.Status, sessions)
 			item.Sessions = len(sessions)
-			item.Path, _ = sessionPath(sessions)
-			if item.Path == "" && strings.Contains(run.Address, "/p2p-circuit") {
-				item.Path = "relayed"
-			}
-			if item.Path == "" {
-				item.Path = "unknown"
-			}
+			item.Path, item.PathSource = sessionPath(sessions)
 			for _, session := range sessions {
 				item.BytesIn += session.BytesIn
 				item.BytesOut += session.BytesOut
 			}
 		}
-		if stats, err := state.RuntimeStats(ctx, run.PrimaryRef); err == nil {
+		if stats, err := state.RuntimeStats(ctx, run.PrimaryRef); err == nil && (item.Status == "ready" || item.Status == "degraded") && currentSample(run, stats, time.Now()) {
+			item.NetworkSampleAt = &stats.UpdatedAt
 			item.NetworkBytesIn = stats.BytesIn
 			item.NetworkBytesOut = stats.BytesOut
 			item.RateIn = stats.RateIn
@@ -79,7 +82,7 @@ func runtimeViews(ctx context.Context, state *store.Store) ([]runtimeView, error
 // belong to top.
 func renderPS(out io.Writer, items []runtimeView) error {
 	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	if _, err := fmt.Fprintln(w, "REF\tKIND\tSTATUS\tPID\tSOURCE\tSESS\tPATH\tADDRESS"); err != nil {
+	if _, err := fmt.Fprintln(w, "REF\tKIND\tSTATUS\tPID\tSOURCE\tSESS\tLAST PATH\tADDRESS"); err != nil {
 		return err
 	}
 	for _, item := range items {
@@ -102,7 +105,7 @@ func renderPS(out io.Writer, items []runtimeView) error {
 // renderTopTable is the live metrics view owned by top.
 func renderTopTable(out io.Writer, items []runtimeView) error {
 	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	if _, err := fmt.Fprintln(w, "REF\tKIND\tSTATUS\tPID\tSESS\tAPP RX\tAPP TX\tNET RX\tNET TX\tRX/s\tTX/s\tPEERS\tCONNS\tPATH\tADDRESS"); err != nil {
+	if _, err := fmt.Fprintln(w, "REF\tKIND\tSTATUS\tPID\tSESS\tAPP RX\tAPP TX\tNET RX\tNET TX\tRX/s\tTX/s\tPEERS\tCONNS\tLAST PATH\tADDRESS"); err != nil {
 		return err
 	}
 	for _, item := range items {
@@ -111,7 +114,11 @@ func renderTopTable(out io.Writer, items []runtimeView) error {
 		if path == "" {
 			path = "-"
 		}
-		if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%d\t%s\t%s\n", item.PrimaryRef, item.Kind, item.Status, item.PID, item.Sessions, formatBytes(item.BytesIn), formatBytes(item.BytesOut), formatBytes(item.NetworkBytesIn), formatBytes(item.NetworkBytesOut), formatRate(item.RateIn), formatRate(item.RateOut), item.ConnectedPeers, item.OpenConnections, path, address); err != nil {
+		network := "-\t-\t-\t-\t-\t-"
+		if item.NetworkSampleAt != nil {
+			network = fmt.Sprintf("%s\t%s\t%s\t%s\t%d\t%d", formatBytes(item.NetworkBytesIn), formatBytes(item.NetworkBytesOut), formatRate(item.RateIn), formatRate(item.RateOut), item.ConnectedPeers, item.OpenConnections)
+		}
+		if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\n", item.PrimaryRef, item.Kind, item.Status, item.PID, item.Sessions, formatBytes(item.BytesIn), formatBytes(item.BytesOut), network, path, address); err != nil {
 			return err
 		}
 	}

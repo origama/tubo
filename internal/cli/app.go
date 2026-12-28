@@ -448,9 +448,12 @@ func (a App) emitAttach(jsonOutput bool, result usecase.AttachResult, run *store
 // known ready (detached start).
 func (a App) emitConnect(jsonOutput bool, result usecase.ConnectExactResult, run *store.Run) error {
 	ready := run != nil
-	// local is always the effective persisted listener from the application
-	// result, never an echo of the requested input.
+	// Preserve the configured endpoint for fixed ports. An ephemeral port
+	// becomes usable only after the running listener has bound it.
 	local := result.LocalListen
+	if ready && strings.HasSuffix(local, ":0") && run.Address != "" {
+		local = run.Address
+	}
 	if jsonOutput {
 		value := map[string]any{
 			"ref":       result.PipeRef.String(),
@@ -525,8 +528,8 @@ func (a App) share(ctx context.Context, _ *store.Store, f flags) error {
 	}
 	a.progressf("sharing %s\n", pipeRef)
 	a.progressf("one-time invite; expires in %s\n", expiresIn.Round(time.Second))
-	a.progressf("recipient runs: tubo accept --token <invite> (redeems once)\n")
-	a.progressf("then, anytime: tubo connect --remote %s --local 127.0.0.1:PORT\n", result.PipeID)
+	a.progressf("send only the invite over a private channel\n")
+	a.progressf("recipient: pipe the invite to tubo connect --token-stdin --local 127.0.0.1:0 -d\n")
 	return a.emit(f.bools["json"], map[string]any{"pipe_id": result.PipeID, "invite": result.Invite, "expires_at": result.ExpiresAt}, result.Invite)
 }
 
@@ -588,6 +591,7 @@ func (a App) connect(ctx context.Context, state *store.Store, f flags) error {
 		if err := a.emitConnect(f.bools["json"], result, &run); err != nil {
 			return err
 		}
+		a.progressf("listener ready; make an application request, then check: tubo inspect %s\n", result.PipeRef.String())
 		a.progressf("stop:  tubo stop %s\n", result.PipeRef.String())
 		a.progressf("remove: tubo rm %s\n", result.PipeRef.String())
 		return nil

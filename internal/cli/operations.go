@@ -240,7 +240,10 @@ func (a App) inspect(ctx context.Context, state *store.Store, f flags) error {
 
 func (a App) inspectPipe(ctx context.Context, state *store.Store, f flags, spec domain.PipeSpec) error {
 	run, runErr := state.Run(ctx, spec.Ref.String())
-	sessions, _ := state.Sessions(ctx, spec.Ref.String())
+	sessions, err := state.Sessions(ctx, spec.Ref.String())
+	if err != nil {
+		return fmt.Errorf("persistence_failed: session history unavailable: %w", err)
+	}
 	authorizationPath := []any{}
 	if spec.Scope != nil {
 		authorizationPath = append(authorizationPath, map[string]any{"scope": spec.Scope.String(), "operation": "pipe.publish"})
@@ -260,8 +263,11 @@ func (a App) inspectPipe(ctx context.Context, state *store.Store, f flags, spec 
 		Access:            spec.Access,
 		LogicalPath:       []string{spec.Ref.String(), spec.Target.String()},
 		AuthorizationPath: authorizationPath,
-		TransportSummary:  transportSummary(ctx, state, spec, sessions),
+		TransportSummary:  transportSummary(ctx, state, spec, runSessions(run, status, sessions)),
 		Sessions:          sessions,
+	}
+	if spec.Ingress.Kind == domain.IngressLocal && (status == "ready" || status == "degraded") {
+		value.Listen = run.Address
 	}
 	if record, ok := localAdvertisedRecord(ctx, state, spec); ok {
 		value.RecordAge = recordAge(record, a.currentTime())
@@ -485,14 +491,15 @@ func (a App) doctor(ctx context.Context, state *store.Store, f flags) error {
 				continue
 			}
 			if run.Status == "degraded" {
-				add("run:"+run.PrimaryRef, errors.New("runtime degraded"))
+				add("run:"+run.PrimaryRef, fmt.Errorf("runtime degraded; check tubo logs %s", run.PrimaryRef))
 			}
 			if stats, statsErr := state.RuntimeStats(ctx, run.PrimaryRef); statsErr == nil {
-				if time.Since(stats.UpdatedAt) > 3*time.Second {
+				if !currentSample(run, stats, time.Now()) {
 					add("telemetry:"+run.PrimaryRef, errors.New("runtime telemetry stale"))
+					continue
 				}
 				if (run.Kind == "pipe" || run.Kind == "authority") && stats.ConnectedPeers == 0 {
-					add("network:"+run.PrimaryRef, errors.New("no connected libp2p peers"))
+					add("network:"+run.PrimaryRef, errors.New("no connected libp2p peers at last sample; application reachability not tested"))
 				}
 			}
 		}

@@ -72,15 +72,36 @@ func advertisedPath(addresses []string) (string, map[string]int) {
 	}
 }
 
-func sessionPath(sessions []store.Session) (string, map[string]int) {
-	counts := map[string]int{}
-	for _, session := range sessions {
-		counts[session.InitialTransportPath]++
+// Sessions are retained across restarts, newest first. A past run's traffic
+// says nothing about this listener. Keep history available in inspect JSON.
+func runSessions(run store.Run, status string, history []store.Session) []store.Session {
+	if (status != "ready" && status != "degraded") || run.StartedAt.IsZero() {
+		return nil
 	}
-	if len(sessions) == 0 || sessions[0].InitialTransportPath == "" {
-		return "", counts
+	for i, s := range history {
+		if s.StartedAt.Before(run.StartedAt) {
+			return history[:i]
+		}
 	}
-	return sessions[0].InitialTransportPath, counts
+	return history
+}
+
+func observedPath(session store.Session) string {
+	path := session.CurrentTransportPath
+	if path == "" {
+		path = session.InitialTransportPath
+	}
+	if path != "direct" && path != "relayed" {
+		return "unknown"
+	}
+	return path
+}
+
+func sessionPath(sessions []store.Session) (path, source string) {
+	if len(sessions) == 0 {
+		return "unknown", "none"
+	}
+	return observedPath(sessions[0]), "last_session"
 }
 
 func localPipeStatus(run store.Run, err error) string {
@@ -147,17 +168,10 @@ func buildPipeViews(ctx context.Context, state *store.Store, scopeFilter string,
 		if err != nil {
 			return nil, err
 		}
-		path, _ := sessionPath(sessions)
-		pathSource := "last_session"
-		record, hasRecord := localAdvertisedRecord(ctx, state, spec)
-		if path == "" && hasRecord {
-			path, _ = advertisedPath(record.Addresses)
-			pathSource = "advertised"
-		}
-		if path == "" {
-			path, pathSource = "unknown", ""
-		}
-		item := pipeView{Ref: spec.Ref.String(), ID: spec.PipeID, Name: spec.Ref.Name, Source: "local", Freshness: freshnessByScope[scope], Scope: scope, Ingress: spec.Ingress.Kind, Target: spec.Target.String(), Visibility: spec.Visibility, Access: spec.Access, Status: localPipeStatus(run, runErr), Path: path, PathSource: pathSource, Sessions: len(sessions)}
+		status := localPipeStatus(run, runErr)
+		sessions = runSessions(run, status, sessions)
+		path, pathSource := sessionPath(sessions)
+		item := pipeView{Ref: spec.Ref.String(), ID: spec.PipeID, Name: spec.Ref.Name, Source: "local", Freshness: freshnessByScope[scope], Scope: scope, Ingress: spec.Ingress.Kind, Target: spec.Target.String(), Visibility: spec.Visibility, Access: spec.Access, Status: status, Path: path, PathSource: pathSource, Sessions: len(sessions)}
 		items = append(items, item)
 		indexes[scope+"\x00"+spec.PipeID] = len(items) - 1
 	}
@@ -192,10 +206,6 @@ func buildPipeViews(ctx context.Context, state *store.Store, scopeFilter string,
 				items[index].Capabilities = append([]string(nil), record.Capabilities...)
 				items[index].ExpiresAt = &expires
 				items[index].RecordAge = recordAge(record, time.Now().UTC())
-				if items[index].Path == "unknown" {
-					items[index].Path = path
-					items[index].PathSource = "advertised"
-				}
 				continue
 			}
 			items = append(items, pipeView{Ref: "pipe/" + record.PipeID, ID: record.PipeID, Name: record.DisplayName, Source: "network", Freshness: freshnessByScope[record.Scope.String()], Scope: record.Scope.String(), Visibility: record.Visibility, Access: record.Access, Status: "available", Path: path, PathSource: "advertised", PeerID: record.RuntimePeerID, Capabilities: append([]string(nil), record.Capabilities...), ExpiresAt: &expires, RecordAge: recordAge(record, time.Now().UTC())})
@@ -241,7 +251,11 @@ func renderPipeViews(out io.Writer, items []pipeView, wide bool) error {
 		return err
 	}
 	for _, item := range items {
-		if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", item.Name, shortPipeID(item.ID), item.Status, item.Source, item.Path, dash(item.Access), dash(item.Scope)); err != nil {
+		path := item.Path
+		if item.PathSource == "advertised" {
+			path += " (advertised)"
+		}
+		if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", item.Name, shortPipeID(item.ID), item.Status, item.Source, path, dash(item.Access), dash(item.Scope)); err != nil {
 			return err
 		}
 	}
@@ -270,23 +284,19 @@ func dash(value any) string {
 }
 
 func transportSummary(ctx context.Context, state *store.Store, spec domain.PipeSpec, sessions []store.Session) map[string]any {
-	last, sessionCounts := sessionPath(sessions)
-	result := map[string]any{"session_counts": sessionCounts}
+	last, source := sessionPath(sessions)
+	counts := map[string]int{}
+	for _, session := range sessions {
+		counts[observedPath(session)]++
+	}
+	result := map[string]any{"current": last, "source": source, "recent_sessions": len(sessions), "session_counts": counts}
+	if len(sessions) > 0 {
+		result["last_session_at"] = sessions[0].StartedAt
+	}
 	if record, ok := localAdvertisedRecord(ctx, state, spec); ok {
 		advertised, counts := advertisedPath(record.Addresses)
 		result["advertised_path"] = advertised
 		result["advertised_candidates"] = counts
-		if last == "" {
-			result["current"] = advertised
-			result["source"] = "advertised"
-		}
-	}
-	if last != "" {
-		result["current"] = last
-		result["source"] = "last_session"
-	}
-	if _, ok := result["current"]; !ok {
-		result["current"] = "unknown"
 	}
 	return result
 }

@@ -134,6 +134,8 @@ accepted durable binding (--remote <pipe-id>; no invite needed and no
 re-redemption), verifies the resulting short-lived Access Lease, defines a
 local ingress Pipe, and runs it. With -d the Pipe is started detached and the
 command returns once ready; without -d it runs in the foreground until Ctrl-C.
+With -d, use the printed listener address. Ready means listening locally;
+make an application request to test the remote service.
 Stop the local Pipe with: tubo stop pipe/<name>.`,
 	},
 	{
@@ -314,8 +316,9 @@ single Pipe in detail.`,
 		usage:   "tubo ps [--json]",
 		flags:   []flagSpec{{name: "json", help: "emit one JSON object on stdout"}},
 		detail: `ps is the compact lifecycle view: what is running, its primary resource,
-lifecycle status, PID, session count and basic path/address. Live network and
-byte metrics belong to top.`,
+lifecycle status, PID, recent sessions (up to 100 this run) and address.
+LAST PATH shows the latest session's transport, not a live connection.
+Live network and byte metrics belong to top.`,
 	},
 	{
 		path:    []string{"top"},
