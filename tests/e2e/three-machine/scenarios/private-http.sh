@@ -89,7 +89,7 @@ run_private_http() {
   log 'creating local consumer pipe through exact invite connect preset'
   exact_invite="$(remote "$PUBLISHER_HOST" "env TUBO_HOME='$REMOTE_ROOT/home' '$REMOTE_ROOT/bin/tubo' share pipe/echo-team")"
   validate_generated_value "$exact_invite"
-  client_sh "$CLIENT_BIN" connect --token "$exact_invite" --local "127.0.0.1:$CLIENT_PORT" -d --json >"$ARTIFACTS/client-connect.json"
+  printf '%s\n' "$exact_invite" | client_sh "$CLIENT_BIN" connect --token-stdin --local "127.0.0.1:$CLIENT_PORT" -d --json >"$ARTIFACTS/client-connect.json"
   client_pid="$(json_get "value['pid']" <"$ARTIFACTS/client-connect.json")"
   client_pipe_ref="$(json_get "value['ref']" <"$ARTIFACTS/client-connect.json")"
   record_local_runner client "$client_pid" "_run-pipe $client_pipe_ref"
@@ -119,13 +119,19 @@ for path in sys.argv[1:]:
 PY
 
   client_sh "$CLIENT_BIN" inspect "pipe/$origin_pipe_id" --json >"$ARTIFACTS/client-origin-inspect.json"
-  client_sh "$CLIENT_BIN" inspect "$client_pipe_ref" --json >"$ARTIFACTS/client-local-pipe-inspect.json"
-  python3 - "$ARTIFACTS/client-local-pipe-inspect.json" <<'PY'
+  # Private reachability does not force circuit traversal. Keep the relay
+  # proof strict: use the actual HTTP stream, not a reservation or probe.
+  local accounted="value['sessions'][0]['bytes_in'] > 0 and value['sessions'][0]['bytes_out'] > 0"
+  validate_resource "$client_pipe_ref" || fail 'invalid consumer ref'
+  wait_client_json "'$CLIENT_BIN' inspect '$client_pipe_ref' --json" "$accounted" True 15 >"$ARTIFACTS/client-local-pipe-inspect.json" || fail 'client HTTP accounting unavailable'
+  wait_remote_json "$PUBLISHER_HOST" "'$REMOTE_ROOT/bin/tubo' inspect pipe/echo-team --json" "$accounted" True 15 >"$ARTIFACTS/publisher-local-pipe-inspect.json" || fail 'publisher HTTP accounting unavailable'
+  python3 - "$ARTIFACTS/client-local-pipe-inspect.json" "$ARTIFACTS/publisher-local-pipe-inspect.json" <<'PY'
 import json, sys
-value = json.load(open(sys.argv[1], encoding='utf-8'))
-sessions = value.get('sessions', [])
-assert sessions, value
-assert any(item.get('initial_transport_path') == 'relayed' for item in sessions), value
+client, owner = [json.load(open(path, encoding='utf-8'))['sessions'][0] for path in sys.argv[1:]]
+assert client['id'] == owner['id'], 'different HTTP Sessions'
+assert client['bytes_in'] == owner['bytes_out'] and client['bytes_out'] == owner['bytes_in'], 'HTTP byte counters disagree'
+for row in (client, owner):
+    assert row['initial_transport_path'] == row['current_transport_path'] == 'relayed', 'HTTP succeeded but relay traversal not proven'
 PY
 
   cat >"$ARTIFACTS/report.json" <<EOF
