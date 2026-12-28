@@ -15,8 +15,8 @@ Tubo's CLI is organized into three command families plus infrastructure:
 | Command | Purpose |
 | --- | --- |
 | `tubo attach <target> --name <name>` | create/reuse a Service and its Pipe for a local endpoint, then run it |
-| `tubo accept --token <invite>` | redeem a one-time invite once and persist the durable remote-Pipe binding (no Pipe/ingress created) |
-| `tubo connect (--token <invite>\|--remote <pipe-id>) --local <host:port>` | accept a token (bootstrap) or reuse an accepted binding (renewal), then run a local ingress Pipe |
+| `tubo accept (--token-stdin\|--token <invite>)` | redeem a one-time invite once and persist the durable remote-Pipe binding (no Pipe/ingress created) |
+| `tubo connect (--token-stdin\|--token <invite>\|--remote <pipe-id>) --local <host:port>` | accept a token (bootstrap) or reuse an accepted binding (renewal), then run a local ingress Pipe |
 | `tubo share <pipe-ref>` | mint a one-time invite for an owned, running Pipe |
 
 **Generic resource operations** — apply to resource refs consistently:
@@ -33,7 +33,7 @@ Tubo's CLI is organized into three command families plus infrastructure:
 | `tubo ps` | compact lifecycle/runtime overview |
 | `tubo top` | live runtime and network metrics (`--once`, `--interval`) |
 | `tubo watch pipes` | stream verified Pipe projection events |
-| `tubo doctor` | local health checks |
+| `tubo doctor [--bootstrap-only]` | local health checks; `--bootstrap-only` verifies the embedded bundle offline, without opening or migrating local state |
 
 **Resource-specific administration** — subcommand trees:
 
@@ -51,8 +51,9 @@ Tubo's CLI is organized into three command families plus infrastructure:
 | Command | Purpose |
 | --- | --- |
 | `tubo join overlay --relay <multiaddr> --swarm-key <file>` | configure overlay reachability |
-| `tubo relay --listen <addr> --public-addr <addr>` | run a relay in the foreground |
+| `tubo relay --listen <addr> --public-addr <addr> [--expect-peer-id <id>]` | run a relay in the foreground; pin the canonical PeerID on managed relays to require an existing matching key before listening, never auto-provision a replacement |
 | `tubo authority start <cluster> --scope <scope>` | run a Scope authority in the foreground |
+| `tubo revoke invite --token-stdin` | revoke an exact invite using the full token from stdin, before or after redemption; no fallback to a scoped JTI |
 | `tubo revoke <type> <id>` | revoke invites, sessions, access or publish grants. `revoke invite` accepts a JTI or the full exact invite token and resolves the invite family deterministically: an invite redeemed through the exact path revokes as `exact.invite` under its exact Pipe ID (obsolete exact invites included), and a full token argument revokes the still-UNREDEEMED exact invite by its decoded JTI and Pipe audience; any other invite revokes as the legacy scoped `share.invite` in the current Scope. `pipe-access` revocation advances the exact epoch: a fresh share+accept at the new epoch re-authorizes |
 | `tubo keygen swarm --out <file>` | generate a swarm key |
 | `tubo version` | version information |
@@ -149,6 +150,8 @@ stderr = progress, warnings, hints, diagnostics
 
 ### Happy path
 
+Both `attach` and `connect` start their Pipe. Use `-d` to continue in the same terminal. A separate `start` is only needed to run an existing stopped definition. Check the service on the owner first: a Pipe shares the endpoint, not a particular HTTP route.
+
 Publisher:
 
 ```console
@@ -168,10 +171,12 @@ $ tubo share pipe/origin
 eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoicGlwZS5vcGVuLmludml0ZSI...
 ```
 
+Send the invite over a private channel. Before redemption, revoke an exact invite on the owner's installation with its **full token**, not just its JTI. Tubo verifies its signature and owner binding before recording the revocation. Expired signed invites can still identify a revocation target, never authorize redemption. Only explicit `jti_` identifiers use the stored redemption lookup. Prefer `--token-stdin` for exact `accept`, `connect`, and `revoke invite`. Use a pipe or redirected file containing one base64url invite (max 48 KiB, optional final LF or CRLF) followed by EOF. Empty input, extra lines, terminal input and conflicting sources are rejected. No invite is passed to the detached child in its arguments. Do not export tokens or enable shell tracing. Legacy `--token` and positional revoke tokens remain visible in process arguments. These stdin forms are not in v0.13.0.
+
 Recipient (two-step durable model):
 
 ```console
-$ tubo accept --token "$INVITE"
+$ ( read -rs -p 'Invite: ' invite && printf '%s\n' "$invite" ) | tubo accept --token-stdin
 pip_3bgpjcjak67vx5xj3zw4wftpwztqdnn7
 $ tubo connect --remote pip_3bgpjcjak67vx5xj3zw4wftpwztqdnn7 --local 127.0.0.1:51234 --name west -d
 pipe/west ready (pid 7244)
@@ -188,6 +193,8 @@ reacquires a fresh short-lived Access Lease through the durable binding
 restart, and after the owner runtime restarts. The original `connect
 --token <invite>` form remains supported as one-shot bootstrap + local Pipe
 creation and exercises the same accepted-binding foundation.
+
+On the recipient, `ready` reports local listener readiness; verify traffic with an application request. New connections may reuse a valid lease or renew it automatically. An already-open Session ends at its lease's expiry (at most 10 minutes from issuance); this is not continuous renewal of a live stream. `stop` does not revoke the accepted relationship. After `tubo stop pipe/west` completes, `tubo start pipe/west -d` reconnects without another invite.
 
 `connect` accepts an optional friendly `--name`; without it the local Pipe
 uses the canonical deterministic name derived from the remote Pipe ID
@@ -217,9 +224,14 @@ credential, never dials, and never writes a durable binding.
 
 The compatibility check is resolved before any durable write; it never
 surfaces as a storage uniqueness failure, and `connect` never performs an
-implicit mutation, rebind, or rename. Connect output (human `local listen`
-and JSON `local`) always reports the effective persisted listener from the
-application result, never an echo of the requested input.
+implicit mutation, rebind, or rename. For a fixed port, connect output
+(human `local listen` and JSON `local`) reports the effective persisted listener.
+Use `--local 127.0.0.1:0 -d` to have the OS pick a free loopback port. Detached
+connect then prints the bound address, not `:0`. The definition still contains
+`:0` (also in `inspect --json` → `ingress.listen`), so a restart may use a
+different port. Check `tubo inspect pipe/west` → `Listen` (`listen` in JSON)
+or `tubo ps` → `ADDRESS` before making a request. Foreground `created` output
+precedes binding and reports only the definition.
 
 ## Resource lifecycle vs operation result
 
@@ -234,8 +246,9 @@ Two distinct concepts are never conflated:
 
 * Service: always `defined` (a Service has no runtime).
 * Pipe: `defined` (never started), `starting`, `ready`, `degraded`,
-  `stopped`, `stale` (run record exists but the process identity no longer
-  matches).
+  `stopped`, `stale` (the process is gone, its fingerprint differs, or a
+  PID-less startup reservation timed out), `unknown` (status or identity
+  could not be verified).
 
 **Remote availability** — verified network records:
 
@@ -244,7 +257,12 @@ Two distinct concepts are never conflated:
 Mapping: `attach` prints result semantics (`service/origin created`,
 `pipe/origin reused`); `get pipes` and `inspect pipe/<name>` print runtime
 status (`defined`, `ready`, `available`). `ps` and `top` print run records
-only — resources that are defined but not running do not appear there.
+only — never-started definitions have no run. Retained stopped records can
+still appear. An unreadable process identity is not proof of exit. Lifecycle
+commands preserve an unverified run rather than replacing or signaling it;
+check local process permissions and, on Linux, `/proc` availability. A live
+`degraded` process still owns its run: another start refuses to replace it. Check
+`tubo logs pipe/<name>` before deciding whether to restart.
 
 ## View commands
 
@@ -278,11 +296,12 @@ Ref       pipe/origin
 ID        pip_3bgpjcjak67vx5xj3zw4wftpwztqdnn7
 Status    ready
 Ingress   tubo
+Listen    -
 Target    service/origin
 Scope     -
 Access    invite-only
-Path      relayed (last_session)
-Sessions  2
+Path      relayed (last session)
+Sessions  2 this run, 2 in recent history
 Record    -
 ```
 
@@ -296,11 +315,29 @@ sessions) without changing what human users see.
 ### `ps` vs `top`
 
 * **`ps`** — compact lifecycle overview: REF, KIND, STATUS, PID, SOURCE,
-  SESS, PATH, ADDRESS. It answers *what is running and is it healthy*, with
-  no telemetry columns.
+  SESS, LAST PATH, ADDRESS. It shows run state, not an application health probe.
 * **`top`** — live runtime/network metrics: adds APP RX/TX, NET RX/TX,
   RX/s, TX/s, PEERS, CONNS, refreshed every second (`--interval 1s`,
   `--once` for a single snapshot). `--json` emits `observed_at` plus items.
+
+For local Pipes in `ps`, `top`, `get pipes` and `inspect`, path means the
+most recently opened Session recorded for this run, **not** an active stream
+or a prediction. `direct` and `relayed` come from the connection carrying
+that stream. A bootstrap relay, reservation, or advertised address is not
+proof of traversal. Before the first Session or after restart the path is
+`unknown` (`path_source: none`); an unclassifiable Session is also `unknown`
+but has `path_source: last_session`. `inspect` exposes this pair as
+`transport_summary.current` and `.source`, plus `last_session_at` when known.
+Network-only records report advertised candidates (`source: advertised`).
+
+`SESS`, `APP RX/TX`, `recent_sessions` and `session_counts` cover up to 100
+recent records since this run started, not active clients or lifetime totals.
+Application counters are finalized on Session close. The `inspect` JSON
+`sessions` list retains recent history across restarts. `NET`, `PEERS` and
+`CONNS` include libp2p control traffic and relay connections. Without a
+current-run sample no older than three seconds, `top` shows dashes and
+JSON omits `network_sample_at`; ignore the numeric network fields then.
+Neither a connected peer nor an open Session proves an HTTP response.
 
 ## Workflow and administration semantics
 
@@ -319,7 +356,7 @@ sessions) without changing what human users see.
   Lease. It never creates a local Pipe, ingress, or runtime. A different
   recipient can never consume an already-accepted invite; same-recipient
   retry is deterministic.
-* `connect` – with `--token` it composes `accept` (durable binding) with the
+* `connect` – with `--token-stdin` or `--token` it composes `accept` (durable binding) with the
   legacy local-ingress Pipe creation; with `--remote <pipe-id>` it reuses the
   accepted binding and reacquires verified access material (cached lease or
   post-acceptance renewal), still requiring no invite. Once the local Pipe
@@ -340,6 +377,8 @@ sessions) without changing what human users see.
   supervised resource; uninstall/disable supervision first.
 
 ## Status, errors, and hints
+
+`doctor` checks the signed bootstrap when no overlay is configured. `doctor --bootstrap-only --json` explicitly checks the embedded public trust material regardless of local configuration. It performs no network or target probes. `checks[0].expires_at` is a UTC RFC3339 timestamp only when verification succeeds. A valid bundle with 60 days or less left reports `warning` with the deadline. Invalid, expired and not-yet-valid bundles report `warning` without `expires_at`. As with other doctor checks, inspect the result rather than the command exit code. Do not disable time or signature checks to restore connectivity.
 
 Errors carry stable classes, lower layers first:
 

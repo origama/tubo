@@ -69,7 +69,11 @@ func hintForClass(err error) error {
 	case strings.Contains(msg, "authorization_denied"):
 		return withTry(err, "use a fresh invite from 'tubo share pipe/<name>'; invites are one-time and short-lived")
 	case strings.Contains(msg, "runtime_unavailable"):
-		return withTry(err, "start the runtime first: tubo start pipe/<name>")
+		return withTry(err, "check 'tubo ps'; for a stopped Pipe, run 'tubo start pipe/<name> -d'")
+	case strings.Contains(msg, "readiness_failed"):
+		return withTry(err, "check 'tubo ps' and 'tubo logs pipe/<name>'; verify the local port is free")
+	case strings.Contains(msg, "reachability_unavailable"), strings.Contains(msg, "pipe_unreachable"):
+		return withTry(err, "check 'tubo doctor --bootstrap-only' for public sharing and confirm the owner Pipe is running")
 	case strings.Contains(msg, "conflict:") && strings.Contains(msg, "already running"):
 		return withTry(err, "stop it first: tubo stop <ref>")
 	}

@@ -144,13 +144,9 @@ func supervisorAllowsCurrentSource(ctx context.Context, state *store.Store, ref 
 	return fmt.Errorf("conflict: %s is %s-supervised; use tubo supervise uninstall %s", ref, supervisor.Manager, ref)
 }
 
-func runProcessLive(run store.Run) bool {
-	identity, err := store.ProcessIdentity(run.PID)
-	return err == nil && run.ProcessIdentity != "" && identity == run.ProcessIdentity
-}
-
 func supervisorRunHealthy(run store.Run, source string) bool {
-	return runProcessLive(run) && run.Source == source && (run.Status == "ready" || run.Status == "degraded")
+	live, err := runProcessLive(run)
+	return err == nil && live && run.Source == source && (run.Status == "ready" || run.Status == "degraded")
 }
 
 func waitSupervisorReady(ctx context.Context, state *store.Store, ref string) (store.Run, error) {
@@ -196,7 +192,11 @@ func (a App) superviseInstall(ctx context.Context, state *store.Store, f flags) 
 		return err
 	}
 	if existing, err := state.Run(ctx, ref.String()); err == nil {
-		if runProcessLive(existing) {
+		live, err := runProcessLive(existing)
+		if err != nil {
+			return err
+		}
+		if live {
 			return fmt.Errorf("conflict: %s is already running; stop it before supervisor install", ref)
 		}
 		if err := state.DeleteRun(ctx, ref.String()); err != nil {
@@ -318,34 +318,28 @@ func (a App) superviseUninstall(ctx context.Context, state *store.Store, f flags
 	if supervisor.Manager != "launchd" || goruntime.GOOS != "darwin" {
 		return errors.New("unsupported: launchd supervisor can only be removed on macOS")
 	}
+	if run, err := state.Run(ctx, ref.String()); err == nil {
+		if _, err := runProcessLive(run); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, domain.ErrNotFound) {
+		return err
+	}
 	if err := launchctlBootout(supervisor.Label); err != nil {
 		return err
 	}
-	if run, err := state.Run(ctx, ref.String()); err == nil && runProcessLive(run) {
-		deadline := time.Now().Add(15 * time.Second)
-		for time.Now().Before(deadline) {
-			if !runProcessLive(run) {
-				break
-			}
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(100 * time.Millisecond):
-			}
+	if run, err := state.Run(ctx, ref.String()); err == nil {
+		if err := waitForRunExit(ctx, run); err != nil {
+			return err
 		}
-		if runProcessLive(run) {
-			return errors.New("readiness_failed: launchd service did not stop")
+		if err := state.DeleteRun(ctx, ref.String()); err != nil {
+			return err
 		}
+	} else if !errors.Is(err, domain.ErrNotFound) {
+		return err
 	}
 	if err := state.DeleteSupervisor(ctx, ref.String()); err != nil {
 		return fmt.Errorf("persistence_failed: supervisor registry: %w", err)
-	}
-	if run, err := state.Run(ctx, ref.String()); err == nil {
-		if identity, identityErr := store.ProcessIdentity(run.PID); identityErr != nil || identity != run.ProcessIdentity {
-			if err := state.DeleteRun(ctx, ref.String()); err != nil {
-				return err
-			}
-		}
 	}
 	if err := os.Remove(supervisor.UnitPath); err != nil && !os.IsNotExist(err) {
 		return err

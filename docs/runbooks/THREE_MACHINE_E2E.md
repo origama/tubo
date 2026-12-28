@@ -87,7 +87,7 @@ The scenario performs these assertions:
 11. creates a local consumer pipe through `connect`;
 12. sends a POST request and checks origin, method, path, query, and body path;
 13. verifies `ps` contains pipe/relay/authority primary refs and no attach/connect/service runtime kinds;
-14. forces publisher/client reachability private and proves the initial session transport path is relayed;
+14. requires matching publisher and client HTTP Session IDs, reciprocal nonzero byte counts and observed `relayed` paths on both ends. Private reachability alone does not force relay traversal. A direct HTTP success is not a pass for this relay-specific gate; old binaries with hardcoded `relayed` cannot prove it;
 15. records each run's PID, process identity, and source; harness-managed processes must remain isolated `foreground`/`detached` runs and must never register a host supervisor;
 15. captures status, process, pipe, session, response, and logs as artifacts.
 

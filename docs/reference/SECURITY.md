@@ -10,11 +10,17 @@ Reachability != discovery != authorization.
 Public infrastructure provides reachability, never ambient authorization.
 ```
 
+### Local credentials and release integrity (P0)
+
+Exact invites are secrets until redeemed. Use `--token-stdin` with a private pipe; never export an invite to the environment, enable shell tracing or forward raw `share` output to logs. `--token` remains an explicit compatibility path with local process-list exposure. New run and sync-holder fingerprints omit argv and environment; [legacy rows and backups](STATE.md) may still contain arguments. This does not remove the need for private state directories.
+
+`doctor --bootstrap-only` runs the same signed bundle verification as the runtime, without testing connectivity. A managed relay can require its existing operational key with `--expect-peer-id`. Preserving this identity does not extend bundle validity. See the [bootstrap release checklist](../runbooks/PUBLIC_BOOTSTRAP.md) and [installer verification](../testing/INSTALLER.md). The installer verifies archive integrity by default; publisher provenance must be checked separately.
+
 ### Durable accepted remote-Pipe binding (schema 12, Journey A durable)
 
 The one-time invite is bootstrap only. Acceptance establishes a durable
 recipient-bound remote-Pipe relationship (the accepted binding), and every
-later Pipe open reacquires a fresh short-lived Access Lease through it:
+later Pipe open requires a valid short-lived Access Lease (cached or freshly renewed) through it:
 
 ```text
 Invite != AccessLease

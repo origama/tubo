@@ -8,11 +8,44 @@ import (
 	"testing"
 
 	crypto "github.com/libp2p/go-libp2p/core/crypto"
+	"github.com/libp2p/go-libp2p/core/peer"
 )
 
 func identityPath(t *testing.T) string {
 	t.Helper()
 	return filepath.Join(t.TempDir(), "identity", "host.key")
+}
+
+func TestPinnedHostRequiresExistingMatchingIdentity(t *testing.T) {
+	path := identityPath(t)
+	key, err := loadOrCreateIdentity(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := peer.IDFromPrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := identityPath(t)
+	if _, err := hostIdentity(missing, id.String()); err == nil {
+		t.Fatal("missing pinned identity accepted")
+	}
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Fatal("pinned startup generated a new identity")
+	}
+	other := identityPath(t)
+	if _, err := loadOrCreateIdentity(other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hostIdentity(other, id.String()); err == nil {
+		t.Fatal("different identity accepted")
+	}
+	if _, err := hostIdentity(path, "bad-id"); err == nil {
+		t.Fatal("invalid pin accepted")
+	}
+	if got, err := hostIdentity(path, id.String()); err != nil || !got.Equals(key) {
+		t.Fatalf("matching identity rejected: %v", err)
+	}
 }
 
 // TestLoadOrCreateIdentityAtomicPublish: the published identity file must

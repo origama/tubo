@@ -21,6 +21,7 @@ build:
 	go build ./...
 
 contract:
+	./tests/contracts/install.sh
 	./tests/contracts/cli.sh
 	./tests/contracts/e2e-three-machine.sh
 
@@ -30,6 +31,10 @@ integration:
 
 hygiene:
 	./tests/verify-repo-hygiene.sh
+
+.PHONY: audit
+audit:
+	go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./cmd/tubo
 
 verify-local: fmt architecture test race build contract integration hygiene
 

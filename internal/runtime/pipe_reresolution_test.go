@@ -279,7 +279,7 @@ func TestLocalPipeRecoveryFetchesNewAuthoritySnapshotAfterPublisherRestart(t *te
 	if err := authorityState.EnsureAuthoritySnapshot(ctx, scope.String()); err != nil {
 		t.Fatal(err)
 	}
-	authorityHost, err := libp2p.New()
+	authorityHost, err := libp2p.New(libp2p.ListenAddrStrings("/ip4/127.0.0.1/tcp/0"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,12 +292,12 @@ func TestLocalPipeRecoveryFetchesNewAuthoritySnapshotAfterPublisherRestart(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	publisherOne, err := libp2p.New()
+	publisherOne, err := libp2p.New(libp2p.ListenAddrStrings("/ip4/127.0.0.1/tcp/0"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer publisherOne.Close()
-	publisherTwo, err := libp2p.New()
+	publisherTwo, err := libp2p.New(libp2p.ListenAddrStrings("/ip4/127.0.0.1/tcp/0"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,7 +379,7 @@ func TestLocalPipeRecoveryFetchesNewAuthoritySnapshotAfterPublisherRestart(t *te
 	if err := consumerState.PutMembership(ctx, store.Membership{Scope: scope.String(), Role: "member", Token: membershipToken, AuthorityPublic: authority.PublicString(authorityPublic), AuthorityAddress: directAuthorityAddress(t, authorityHost.ID(), authorityHost.Addrs()), ClientKeyFile: consumerState.SecretPath("clients", "member.key")}); err != nil {
 		t.Fatal(err)
 	}
-	consumerHost, err := libp2p.New()
+	consumerHost, err := libp2p.New(libp2p.ListenAddrStrings("/ip4/127.0.0.1/tcp/0"))
 	if err != nil {
 		t.Fatal(err)
 	}

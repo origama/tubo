@@ -13,6 +13,7 @@ import (
 	"encoding/base32"
 	"time"
 
+	"github.com/origama/tubo/internal/node"
 	"github.com/origama/tubo/internal/store"
 )
 
@@ -38,9 +39,22 @@ func (s *tunnelServer) sessionAllowed(ctx context.Context, sessionID string) (bo
 	return !revoked, nil
 }
 
-// recordSession persists the session accounting record. It is a narrow
-// consumer-side adapter call, never an authorization path.
-func (s *tunnelServer) recordSession(ctx context.Context, sessionID string, in, out int64) {
-	session := store.Session{ID: sessionID, PipeRef: s.spec.Ref.String(), InitialTransportPath: "relayed", CurrentTransportPath: "relayed", StartedAt: time.Now().UTC(), BytesIn: in, BytesOut: out}
-	_ = s.state.PutSession(ctx, session)
+// beginSessionAccounting observes the installed carrier once, after OpenOK.
+// A0 has no live migration: closing counters belong to that same stream,
+// even if another connection to the peer has since become available.
+func beginSessionAccounting(ctx context.Context, state *store.Store, ref, id string, carrier node.Carrier) func(int64, int64) {
+	path := node.TransportPath(carrier)
+	row := store.Session{ID: id, PipeRef: ref, InitialTransportPath: path, CurrentTransportPath: path, StartedAt: time.Now().UTC()}
+	persist := func() {
+		if err := state.PutSession(ctx, row); err != nil && ctx.Err() == nil {
+			runtimeWarnf("session accounting unavailable pipe=%s", ref)
+		}
+	}
+	persist()
+	runtimeInfof("session opened pipe=%s session=%s path=%s", ref, id, path)
+	return func(in, out int64) {
+		row.BytesIn, row.BytesOut = in, out
+		persist()
+		runtimeInfof("session closed pipe=%s session=%s path=%s rx=%d tx=%d", ref, id, path, in, out)
+	}
 }
