@@ -1998,7 +1998,9 @@ func (s *Store) PutSession(ctx context.Context, v Session) error {
 	return err
 }
 func (s *Store) Sessions(ctx context.Context, ref string) ([]Session, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,pipe_ref,initial_transport_path,COALESCE(current_transport_path,''),started_at,bytes_in,bytes_out FROM sessions WHERE pipe_ref=? ORDER BY started_at DESC LIMIT 100`, ref)
+	// UTC RFC3339Nano omits trailing zeroes. Strip Z so a whole second
+	// sorts before its fractional instants; counter updates keep rowid.
+	rows, err := s.db.QueryContext(ctx, `SELECT id,pipe_ref,initial_transport_path,COALESCE(current_transport_path,''),started_at,bytes_in,bytes_out FROM sessions WHERE pipe_ref=? ORDER BY rtrim(started_at,'Z') DESC, rowid DESC LIMIT 100`, ref)
 	if err != nil {
 		return nil, err
 	}

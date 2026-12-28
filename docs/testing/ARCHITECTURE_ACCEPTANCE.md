@@ -205,6 +205,10 @@ Evidence root: `/tmp/a0-10b-final/evidence` (manifest.txt, 37 files with sha256)
 
 Historical Step 9 package-edge evidence was invalid: a filesystem/import-prefix mix-up produced an empty graph. The corrected checker consumes `go list -deps -json`, preserves third-party imports, checks real direct and transitive edges, rejects missing protected packages, and fails closed on empty source selections. `real_graph_test.go` proves non-empty runtime edges and forbidden internal/third-party dependencies using actual temporary Go modules, plus semantic regex and comment behavior. Criterion 11 must be evaluated with this corrected checker; earlier PASS logs alone are not evidence. Mixed runtime packages remain protected only at their explicitly listed file seams.
 
+## P0 transport evidence correction
+
+Historical `path=relayed` rows and log lines, including Step 10B above, were hardcoded. They do not establish the payload route. Relay sockets plus endpoint byte symmetry can coexist with direct traffic. Preserve the HTTP and authorization results, but require new evidence for distributed path claims. `internal/node` now classifies the actual stream connection; `TestTransportPathLoopback` exercises direct TCP and Circuit Relay v2 on both ends. Runtime accounting observes the installed Carrier after authorization, outside Session byte flow. Local HTTP tests correlate path and bytes; separate distributed direct and relay-only proofs remain pending. No change to the authorization, protocol or phase gates.
+
 ## Shared safety expectations
 
 Bound wire inputs before allocation; test failed persistence fail-closed behavior; preserve half-close; never replay application bytes after successful open; redact Service targets and secrets; use isolated state for distributed tests. Update canonical docs and evidence with behavior changes.

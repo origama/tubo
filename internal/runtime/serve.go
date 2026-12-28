@@ -177,9 +177,6 @@ func (s *tunnelServer) serve(stream core.Stream) error {
 	}
 	_ = stream.SetDeadline(time.Time{})
 
-	s.recordSession(s.opCtx(), sessionID, 0, 0)
-	runtimeInfof("session opened pipe=%s session=%s path=relayed", s.spec.Ref, sessionID)
-
 	// Re-grounded data plane: an owner-bound Session owns the Carrier and the
 	// local target. SetActiveCarrier fences admission; the authorization timer
 	// is transferred to Session.Stop so lease expiry terminates the Session
@@ -216,10 +213,9 @@ func (s *tunnelServer) serve(stream core.Stream) error {
 	// Replace the raw pre-transfer expiry close with Session lifecycle Stop.
 	authorizationTimer = transferSessionAuthorizationTimer(authorizationTimer, auth.ExpiresAt, sp)
 
+	finish := beginSessionAccounting(s.opCtx(), s.state, s.spec.Ref.String(), sessionID, carrier)
 	sp.runServerSession()
-	in, out := sp.ByteCounts()
-	s.recordSession(s.opCtx(), sessionID, in, out)
-	runtimeInfof("session closed pipe=%s session=%s rx=%d tx=%d", s.spec.Ref, sessionID, in, out)
+	finish(sp.ByteCounts())
 	// Session exclusively owns terminal action after active installation.
 	return errInitialCarrierTransferred
 }
