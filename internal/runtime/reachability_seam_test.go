@@ -87,7 +87,7 @@ func TestReachabilityBundleCarrierThroughSession(t *testing.T) {
 	defer cancel()
 
 	root, priv := bundleTestRoot(t)
-	server, err := libp2p.New()
+	server, err := libp2p.New(libp2p.ListenAddrStrings("/ip4/127.0.0.1/tcp/0"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestReachabilityBundleCarrierThroughSession(t *testing.T) {
 	}
 	provider := reachability.New(*info)
 
-	client, err := libp2p.New()
+	client, err := libp2p.New(libp2p.ListenAddrStrings("/ip4/127.0.0.1/tcp/0"))
 	if err != nil {
 		t.Fatal(err)
 	}

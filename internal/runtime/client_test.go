@@ -187,7 +187,7 @@ func TestAuthoritySnapshotProtocolRoundTripAndNoLegacyFallback(t *testing.T) {
 	if err := authorityState.PutAuthoritativeRecord(ctx, store.Record{Scope: scope.String(), PipeID: record.PipeID, Name: record.DisplayName, Payload: raw, ExpiresAt: record.ExpiresAt, Sequence: record.Sequence}); err != nil {
 		t.Fatal(err)
 	}
-	authorityHost, err := libp2p.New()
+	authorityHost, err := libp2p.New(libp2p.ListenAddrStrings("/ip4/127.0.0.1/tcp/0"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +220,7 @@ func TestAuthoritySnapshotProtocolRoundTripAndNoLegacyFallback(t *testing.T) {
 	if err := consumerState.PutMembership(ctx, store.Membership{Scope: scope.String(), Role: "member", Token: token, AuthorityPublic: authority.PublicString(authorityPublic), AuthorityAddress: directAuthorityAddress(t, authorityHost.ID(), authorityHost.Addrs()), ClientKeyFile: consumerState.SecretPath("clients", "snapshot.key")}); err != nil {
 		t.Fatal(err)
 	}
-	clientHost, err := libp2p.New()
+	clientHost, err := libp2p.New(libp2p.ListenAddrStrings("/ip4/127.0.0.1/tcp/0"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +252,7 @@ func TestAuthoritySnapshotProtocolRoundTripAndNoLegacyFallback(t *testing.T) {
 		t.Fatalf("oversized authority 2.1 response changed cache: %v", err)
 	}
 
-	legacyHost, err := libp2p.New()
+	legacyHost, err := libp2p.New(libp2p.ListenAddrStrings("/ip4/127.0.0.1/tcp/0"))
 	if err != nil {
 		t.Fatal(err)
 	}
