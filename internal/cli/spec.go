@@ -105,9 +105,10 @@ definitions. Share a ready Pipe with: tubo share pipe/<name>.`,
 	{
 		path:    []string{"accept"},
 		summary: "accept an exact invite and persist the durable access relationship",
-		usage:   "tubo accept --token <invite> [--json]",
+		usage:   "tubo accept (--token-stdin|--token <invite>) [--json]",
 		flags: []flagSpec{
-			{name: "token", value: true, required: true, help: "exact invite produced by tubo share"},
+			{name: "token-stdin", help: "read one exact invite from a pipe or file (preferred)"},
+			{name: "token", value: true, help: "exact invite (visible in process arguments)"},
 			{name: "json", help: "emit one JSON object on stdout"},
 		},
 		detail: `accept redeems a one-time exact invite and persists a durable remote-Pipe
@@ -118,16 +119,17 @@ later with: tubo connect --remote <pipe-id> --local 127.0.0.1:PORT.`,
 	{
 		path:    []string{"connect"},
 		summary: "redeem an exact invite (or reuse an accepted binding) and run a local Pipe",
-		usage:   "tubo connect (--token <invite>|--remote <pipe-id>) --local <host:port> [--name <name>] [-d] [--json]",
+		usage:   "tubo connect (--token-stdin|--token <invite>|--remote <pipe-id>) --local <host:port> [--name <name>] [-d] [--json]",
 		flags: []flagSpec{
-			{name: "token", value: true, help: "exact invite produced by tubo share (one-time bootstrap)"},
+			{name: "token-stdin", help: "read one exact invite from a pipe or file (preferred)"},
+			{name: "token", value: true, help: "exact invite (visible in process arguments)"},
 			{name: "remote", value: true, help: "already-accepted remote Pipe ID; renews through the durable binding, no invite needed"},
-			{name: "local", value: true, required: true, help: "local listen address (host:port)"},
+			{name: "local", value: true, required: true, help: "local listen address (host:port); 127.0.0.1:0 picks a free loopback port"},
 			{name: "name", value: true, help: "friendly name for the local Pipe (default: deterministic name from the remote Pipe ID)"},
 			{name: "detach", short: "d", help: "run the Pipe detached; print readiness"},
 			{name: "json", help: "emit one JSON object on stdout"},
 		},
-		detail: `connect redeems a one-time exact invite (--token), or reuses an already
+		detail: `connect redeems an invite (--token-stdin or --token), or reuses an already
 accepted durable binding (--remote <pipe-id>; no invite needed and no
 re-redemption), verifies the resulting short-lived Access Lease, defines a
 local ingress Pipe, and runs it. With -d the Pipe is started detached and the
@@ -471,11 +473,14 @@ authority launch and recovery are provided by supervision:
 	{
 		path:    []string{"revoke"},
 		summary: "revoke an invite, session, access, or publish grant",
-		usage:   "tubo revoke <invite|session|pipe-access|pipe-publish> <id> [--json]",
+		usage:   "tubo revoke <invite|session|pipe-access|pipe-publish> <id> [--json]\n  tubo revoke invite --token-stdin [--json]",
 		args:    []string{"<type>", "<id>"},
 		minArgs: 2,
 		maxArgs: 2,
-		flags:   []flagSpec{{name: "json", help: "emit one JSON object on stdout"}},
+		flags: []flagSpec{
+			{name: "token-stdin", help: "read the full exact invite from a pipe or file instead of <id>"},
+			{name: "json", help: "emit one JSON object on stdout"},
+		},
 	},
 	{
 		path:    []string{"keygen", "swarm"},

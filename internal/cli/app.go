@@ -39,6 +39,7 @@ const (
 // runtime semantics: command specs (spec.go) drive parsing and help, handlers
 // in this package delegate to use cases, and renderers present results.
 type App struct {
+	In       io.Reader
 	Out, Err io.Writer
 	// ProductVersion etc. are injected by the binary entry point.
 	ProductVersion, ProtocolVersion, CommitSHA, BuildDate string
@@ -126,6 +127,23 @@ func (a App) Run(ctx context.Context, args []string) error {
 	f, err := parseCommand(spec, rest)
 	if err != nil {
 		return err
+	}
+	if f.bools["token-stdin"] {
+		invite, err := readInvite(a.In)
+		if err != nil {
+			return err
+		}
+		if spec.id() == "revoke" {
+			// Never classify malformed stdin as a legacy scoped JTI. Expired
+			// invites can still identify an accepted relationship to revoke.
+			v, err := accesslease.DecodeInvite(invite)
+			if err != nil || !v.OneTime || v.JTI == "" || v.AudiencePipeID == "" {
+				return errors.New("invalid_input: revoke requires a full exact invite on stdin")
+			}
+			f.args = append(f.args, invite)
+		} else {
+			f.values["token"] = invite
+		}
 	}
 	switch spec.id() {
 	case "version":
@@ -552,7 +570,7 @@ func (a App) accept(ctx context.Context, state *store.Store, f flags) error {
 func (a App) connect(ctx context.Context, state *store.Store, f flags) error {
 	token, remote := f.values["token"], f.values["remote"]
 	if token != "" && remote != "" {
-		return errors.New("invalid_input: connect accepts exactly one of --token or --remote; see 'tubo connect --help'")
+		return errors.New("invalid_input: connect requires exactly one of --token-stdin, --token or --remote; see 'tubo connect --help'")
 	}
 	// The carrier protocol depends on the exchange: redemption for a fresh
 	// invite, renewal for an already-accepted remote Pipe.
@@ -938,13 +956,21 @@ func (a App) revoke(ctx context.Context, state *store.Store, f flags) error {
 	epoch := uint64(1)
 	switch rawType {
 	case "invite":
-		// An UNREDEEMED exact invite has no redemption evidence yet, but the
-		// owner holds the invite credential itself. Accept the full exact
-		// invite token as the id: canonical decode yields its JTI and exact
-		// Pipe audience, so the revocation is written exactly where the
-		// redemption path checks it (subject_type=exact.invite under the exact
-		// Pipe). Redeemed JTIs keep resolving from persisted evidence below.
-		if invite, decodeErr := accesslease.DecodeInvite(id); decodeErr == nil && invite.OneTime {
+		// Only an explicit JTI may use persisted family resolution. Authenticate
+		// a full invite at its signed issuance time: this identifies a revocation
+		// target even after expiry. It never authorizes redemption or an open.
+		if f.bools["token-stdin"] || !strings.HasPrefix(id, "jti_") {
+			invite, err := accesslease.DecodeInvite(id)
+			if err != nil || invite.Verify(invite.IssuedAt, "") != nil {
+				return errors.New("invalid_input: revoke requires a signed exact invite or a redeemed JTI")
+			}
+			pipe, ownerKey, _, err := state.Pipe(ctx, invite.AudiencePipeID)
+			if err != nil && !errors.Is(err, domain.ErrNotFound) {
+				return fmt.Errorf("persistence_failed: revoke invite: %w", err)
+			}
+			if err != nil || pipe.PipeID != invite.AudiencePipeID || ownerKey == "" {
+				return errors.New("invalid_input: revoke the invite on the machine that owns the Pipe")
+			}
 			typeName = "exact.invite"
 			scope = invite.AudiencePipeID
 			id = invite.JTI
