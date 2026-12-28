@@ -21,6 +21,7 @@ build:
 	go build ./...
 
 contract:
+	./tests/contracts/install.sh
 	./tests/contracts/cli.sh
 	./tests/contracts/e2e-three-machine.sh
 
