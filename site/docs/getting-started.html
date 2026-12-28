@@ -53,13 +53,13 @@
 
     <div class="note">
       <strong>The minimal flow:</strong>
-      <code>local service → tubo attach → exact invite → clean Tubo installation → short-lived Access Lease → authorized encrypted connectivity</code>
+      <code>local service → tubo attach → tubo share → exact invite → clean Tubo installation → short-lived Access Lease → authorized encrypted connectivity</code>
     </div>
 
     <h2>1. Install</h2>
-    <p>The easiest way to install Tubo is the one-line installer:</p>
+    <p>This walkthrough targets v0.13.0. Review the <a href="../install.sh">installer</a> first, then run it on both machines:</p>
     <div class="code-block" style="margin:16px 0 24px">
-      <pre><span style="color:#6366f1">$</span> <span style="color:#a5f3fc">curl</span> <span style="color:#86efac">-fsSL</span> https://www.tubo.click/install.sh | sh</pre>
+      <pre><span style="color:#6366f1">$</span> <span style="color:#a5f3fc">curl</span> <span style="color:#86efac">-fsSL</span> https://www.tubo.click/install.sh | sh -s -- --version v0.13.0</pre>
     </div>
     <p>By default this upgrades a writable existing <code>tubo</code> on <code>PATH</code>; otherwise it installs to <code>~/.local/bin</code>. If you use the default location, make sure that directory is on your <code>PATH</code>.</p>
 
@@ -77,8 +77,8 @@
 
     <h2>2. Attach your service (owner machine)</h2>
     <p>
-      Run <code>tubo attach</code> next to any HTTP service, raw TCP/TLS service, or Unix socket.
-      It defines the Service and its Pipe, then runs the Pipe. With <code>-d</code> the Pipe runs detached:
+      First check that your service responds locally. Sharing grants access to the whole endpoint, not just one HTTP route.
+      <code>tubo attach</code> defines the Service and starts its Pipe. Use <code>-d</code> to keep using the terminal:
     </p>
     <div class="code-block" style="margin:16px 0 24px">
       <pre><span style="color:#6b7280"># Attach an HTTP service running on 127.0.0.1:8080</span>
@@ -97,49 +97,48 @@
     <h2>3. Share a one-time exact invite</h2>
     <p>
       <code>tubo share</code> provisions a dedicated Exact Pipe Authority key for the Pipe
-      and mints a single-use, owner-signed invite bound to exactly that Pipe:
+      and uses that key to sign a single-use invite bound to exactly that Pipe:
     </p>
     <div class="code-block" style="margin:16px 0 24px">
       <pre><span style="color:#6366f1">$</span> <span style="color:#a5f3fc">tubo share</span> <span style="color:#fde68a">pipe/myapi</span>
 
 <span style="color:#c4b5fd">sharing pipe/myapi</span>
 <span style="color:#c4b5fd">one-time invite; expires in 10m0s</span>
-<span style="color:#fde68a">eyJ0eXAiOiJK...   </span><span style="color:#6b7280"># the invite (stdout carries exactly this)</span>
-<span style="color:#c4b5fd">recipient runs: tubo accept --token &lt;invite&gt;  (redeems once)</span>
-<span style="color:#c4b5fd">then, anytime:  tubo connect --remote pip_... --local 127.0.0.1:PORT</span></pre>
+<span style="color:#c4b5fd">recipient runs: tubo accept --token &lt;invite&gt; (redeems once)</span>
+<span style="color:#c4b5fd">then, anytime: tubo connect --remote pip_... --local 127.0.0.1:PORT</span>
+<span style="color:#fde68a">eyJ...   </span><span style="color:#6b7280"># the invite (shown shortened)</span></pre>
     </div>
     <div class="note">
-      <strong>Exact invite:</strong> single-use, short-lived, bound to one Pipe ID and one owner.
-      Redemption requires the recipient to prove possession of their identity key with a
-      challenge-response. The invite is <em>never</em> an Access Lease — it only bootstraps one.
+      <strong>Send the invite privately.</strong> The first recipient to redeem it within 10 minutes establishes durable access.
+      It is bound to one Pipe, but not to a recipient until redemption. An invite is not an Access Lease.
     </div>
 
     <h2>4. Connect from another machine (recipient)</h2>
-    <p>On a clean Tubo installation, redeem the invite and get a local endpoint:</p>
+    <p><strong>Building from source?</strong> If <code>tubo connect --help</code> lists <code>--token-stdin</code>, use the <a href="https://github.com/origama/tubo#minimal-use-case-exact-sharing">development quickstart</a> to keep the invite out of process arguments. The following commands target v0.13.0.</p>
+    <p>Use <code>connect --token</code> below <strong>instead of</strong> the separate <code>accept</code> and <code>connect --remote</code> commands suggested by <code>share</code>.</p>
+    <p>In Bash, paste the invite at the prompt. This avoids shell history, but <code>--token</code> still passes it in process arguments. Use a free local port:</p>
     <div class="code-block" style="margin:16px 0 24px">
-      <pre><span style="color:#6366f1">$</span> <span style="color:#a5f3fc">tubo connect</span> <span style="color:#86efac">--token</span> <span style="color:#fde68a">&lt;invite&gt;</span> <span style="color:#86efac">--local</span> <span style="color:#fde68a">127.0.0.1:9000</span> <span style="color:#86efac">-d</span>
-
-<span style="color:#86efac">✓ Tunnel ready</span>
-<span style="color:#c4b5fd">  local       http://127.0.0.1:9000</span>
-<span style="color:#c4b5fd">  target     myapi  (pip_...)</span>
-<span style="color:#c4b5fd">  path        relayed via relay.tubo.click</span>
-
-<span style="color:#6366f1">$</span> <span style="color:#a5f3fc">curl</span> http://127.0.0.1:9000/healthz
-<span style="color:#86efac">OK</span></pre>
+      <pre><span style="color:#6366f1">$</span> read -rs -p 'Invite: ' INVITE; echo
+<span style="color:#6366f1">$</span> <span style="color:#a5f3fc">tubo connect</span> <span style="color:#86efac">--token</span> "$INVITE" <span style="color:#86efac">--local</span> 127.0.0.1:9000 <span style="color:#86efac">--name</span> west <span style="color:#86efac">-d</span>
+<span style="color:#86efac">pipe/west ready (pid 7244)</span>
+<span style="color:#c4b5fd">local listen: 127.0.0.1:9000</span>
+<span style="color:#6366f1">$</span> unset INVITE
+<span style="color:#6366f1">$</span> <span style="color:#a5f3fc">curl</span> http://127.0.0.1:9000/</pre>
     </div>
     <p>
-      The invite is redeemed exactly once and becomes a <strong>durable accepted binding</strong>.
-      Later, <code>tubo connect --remote pip_... --local 127.0.0.1:9000</code> reuses it — no new invite needed.
-      Every remote open is authorized by a short-lived Access Lease that is renewed per open;
-      leases expiring does not break connectivity.
+      <code>ready</code> means the local listener started. Compare the response with the owner's service.
+      Stop the listener with <code>tubo stop pipe/west</code>. Once stopped, <code>tubo start pipe/west -d</code>
+      reuses the accepted relationship without another invite. New connections can renew access automatically.
+      An existing connection closes at lease expiry (at most 10 minutes from issuance).
     </p>
 
-    <h2>5. Revoke and re-authorize</h2>
+    <h2>5. Revoke and re-authorize (owner machine)</h2>
+    <p>Choose the action you need. Stopping a Pipe alone does not revoke access.</p>
     <div class="code-block" style="margin:16px 0 24px">
-      <pre><span style="color:#6b7280"># Fence a not-yet-redeemed invite (JTI or full token)</span>
-<span style="color:#6366f1">$</span> <span style="color:#a5f3fc">tubo revoke</span> <span style="color:#fde68a">invite</span> <span style="color:#fde68a">&lt;token-or-jti&gt;</span>
+      <pre><span style="color:#6b7280"># Before redemption: use the full invite, not just its JTI</span>
+<span style="color:#6366f1">$</span> <span style="color:#a5f3fc">tubo revoke</span> <span style="color:#fde68a">invite</span> <span style="color:#fde68a">&lt;full-invite-token&gt;</span>
 
-<span style="color:#6b7280"># Fence ALL access to the Pipe; a fresh share re-authorizes at the new epoch</span>
+<span style="color:#6b7280"># Block new opens for ALL recipients; share and accept a new invite to restore access</span>
 <span style="color:#6366f1">$</span> <span style="color:#a5f3fc">tubo revoke</span> <span style="color:#fde68a">pipe-access</span> <span style="color:#fde68a">pipe/myapi</span></pre>
     </div>
 
@@ -148,12 +147,11 @@
       <pre><span style="color:#6b7280"># List runs on this machine</span>
 <span style="color:#6366f1">$</span> <span style="color:#a5f3fc">tubo ps</span>
 
-<span style="color:#6b7280"># Follow logs</span>
+<span style="color:#6b7280"># View logs</span>
 <span style="color:#6366f1">$</span> <span style="color:#a5f3fc">tubo logs</span> pipe/myapi
 
-<span style="color:#6b7280"># Stop and remove</span>
-<span style="color:#6366f1">$</span> <span style="color:#a5f3fc">tubo stop</span> pipe/myapi
-<span style="color:#6366f1">$</span> <span style="color:#a5f3fc">tubo rm</span> pipe/myapi</pre>
+<span style="color:#6b7280"># Stop serving (keep the definition for later)</span>
+<span style="color:#6366f1">$</span> <span style="color:#a5f3fc">tubo stop</span> pipe/myapi</pre>
     </div>
 
     <h2>Next steps</h2>

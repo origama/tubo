@@ -68,13 +68,13 @@ flowchart TD
       <tbody>
         <tr><td>Exact invite</td><td>10 minutes, one use</td><td>bootstrap one accepted relationship</td><td>open a Pipe, renew, outlive redemption</td></tr>
         <tr><td>Accepted binding</td><td>until revoked</td><td>renew short leases per open; survive restarts</td><td>authorize anything by itself</td></tr>
-        <tr><td>Access Lease</td><td>minutes</td><td>authorize one Pipe open for one subject</td><td>be replayed, swapped across Pipes or subjects, outlive expiry</td></tr>
+        <tr><td>Access Lease</td><td>minutes</td><td>authorize opens for one Pipe and subject with fresh identity proof</td><td>authorize a different subject or Pipe, or keep a Session open past expiry</td></tr>
       </tbody>
     </table>
 
     <h2>Revocation</h2>
     <div class="code-block" style="margin:16px 0 24px">
-      <pre><span style="color:#6b7280"># An invite that was never redeemed (JTI or the full token)</span>
+      <pre><span style="color:#6b7280"># Before redemption: use the full invite token, not just its JTI</span>
 <span style="color:#6366f1">$</span> <span style="color:#a5f3fc">tubo revoke</span> invite <span style="color:#fde68a">&lt;token&gt;</span>          <span style="color:#6b7280"># fenced at the redemption boundary</span>
 
 <span style="color:#6b7280"># An already-accepted invite (its Pipe is resolved from redemption evidence)</span>

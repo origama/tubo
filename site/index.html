@@ -1,559 +1,230 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Tubo — Secure peer-to-peer connectivity and sharing for local services</title>
-  <meta name="description" content="Share local HTTP or raw TCP/TLS services over encrypted peer-to-peer Pipes with one-time exact invites, short-lived cryptographic Access Leases, revocation, and self-hosted relays.">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="assets/css/style.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090c10">
+  <title>Tubo — Share a local service over an encrypted P2P tunnel</title>
+  <meta name="description" content="Share a local HTTP API or TCP service with a teammate on macOS or Linux. One private invite, one encrypted Pipe, no public URL or network-wide access.">
   <link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/css/home.css">
+  <script defer src="assets/js/home.js"></script>
 </head>
-<body>
-
-<!-- ===== NAV ===== -->
-<nav class="site-nav">
-  <div class="nav-inner">
-    <a href="index.html" class="nav-logo">
-      <span class="logo-icon">
-        <svg viewBox="0 0 16 16"><path d="M8 1L1 5v6l7 4 7-4V5L8 1zm0 2.2l4.5 2.6-4.5 2.6L3.5 5.8 8 3.2zM2.5 7.1l5 2.9v4.5L2.5 11.6V7.1zm6 7.4V9.9l5-2.8v4.5l-5 2.9z"/></svg>
-      </span>
-      tubo
+<body id="top">
+<a href="#main" class="skip">Skip to content</a>
+<header>
+  <div class="wrap bar">
+    <a class="brand" href="#top" aria-label="Tubo home">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 9 16 2l13 7v14l-13 7-13-7zM3 9l13 7 13-7M16 16v14M9 6l14 7v7"/></svg>tubo
     </a>
-    <div class="nav-links" id="navLinks">
-      <a href="#how-it-works">How it works</a>
-      <a href="#features">Features</a>
-      <a href="#quickstart">Quickstart</a>
+    <a class="version" href="https://github.com/origama/tubo/releases/tag/v0.13.0">v0.13.0</a>
+    <nav aria-label="Main">
+      <a class="wide" href="#how-it-works">How it works</a>
+      <a class="wide" href="#quickstart">Quickstart</a>
+      <a class="wide" href="#security">Security</a>
       <a href="docs/index.html">Docs</a>
-      <a href="https://github.com/origama/tubo" target="_blank" rel="noopener">GitHub</a>
-      <a href="docs/getting-started.html" class="nav-cta btn-cta">Get started →</a>
-    </div>
-    <button class="nav-burger" aria-label="Menu" onclick="document.getElementById('navLinks').classList.toggle('open')">
-      <span></span><span></span><span></span>
-    </button>
+      <a class="github" href="https://github.com/origama/tubo">GitHub <span aria-hidden="true">↗</span></a>
+    </nav>
   </div>
-</nav>
-
-<!-- ===== HERO ===== -->
-<section class="hero">
-  <div class="hero-eyebrow">✦ Encrypted P2P Pipes · HTTP + raw TCP/TLS · No cloud proxy required</div>
-  <h1>Share local services<br><span>with exact invites and Access Leases</span></h1>
-  <p class="hero-sub">
-    Tubo attaches to a local service, mints a one-time exact invite, and grants authorized
-    peers encrypted connectivity from anywhere — even behind NAT. Every remote open requires a
-    short-lived, cryptographically verifiable Access Lease; access is revocable at any moment.
-  </p>
-  <p class="hero-sub" style="margin-top:8px;font-size:.95rem">
-    Latest release: <strong>v0.13.0</strong> — architecture-driven reimplementation: exact sharing, durable bindings, lease renewal, revocation.
-  </p>
-  <div class="hero-actions">
-    <a href="docs/getting-started.html" class="btn btn-primary">
-      <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-      Get started
-    </a>
-    <a href="#quickstart" class="btn btn-secondary">See quickstart</a>
-    <a href="https://github.com/origama/tubo" class="btn btn-ghost" target="_blank" rel="noopener">
-      <svg width="16" height="16" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2C6.477 2 2 6.477 2 12c0 4.418 2.865 8.166 6.839 9.489.5.092.682-.217.682-.482 0-.237-.008-.866-.013-1.7-2.782.604-3.369-1.34-3.369-1.34-.454-1.154-1.11-1.462-1.11-1.462-.908-.62.069-.608.069-.608 1.003.07 1.531 1.03 1.531 1.03.892 1.529 2.341 1.087 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.11-4.555-4.943 0-1.091.39-1.984 1.029-2.683-.103-.253-.446-1.27.098-2.647 0 0 .84-.269 2.75 1.025A9.578 9.578 0 0112 6.836a9.59 9.59 0 012.504.337c1.909-1.294 2.747-1.025 2.747-1.025.546 1.377.202 2.394.1 2.647.64.699 1.028 1.592 1.028 2.683 0 3.842-2.339 4.687-4.566 4.935.359.309.678.919.678 1.852 0 1.336-.012 2.415-.012 2.743 0 .267.18.578.688.48C19.138 20.163 22 16.418 22 12c0-5.523-4.477-10-10-10z"/></svg>
-      View on GitHub
-    </a>
-  </div>
-  <div class="hero-install">
-    <div class="install-box">
-      <span class="prompt">$</span>
-      <span class="cmd" id="installCmd">curl -fsSL https://www.tubo.click/install.sh | sh</span>
-      <button class="copy-btn" id="installCopy">Copy</button>
-    </div>
-  </div>
-</section>
-
-<!-- ===== HOW IT WORKS ===== -->
-<section id="how-it-works" class="how-it-works">
-  <div class="container">
-    <div class="section-header">
-      <div class="section-eyebrow">Architecture</div>
-      <h2 class="section-title">How Tubo works</h2>
-      <p class="section-sub">
-        A minimal set of roles connect over an encrypted libp2p swarm.
-        No central server sees your traffic — streams are end-to-end encrypted
-        and routed peer-to-peer.
-      </p>
-    </div>
-
-    <div class="mermaid-wrap">
-      <div class="mermaid">
-flowchart LR
-    Client(["🖥️ Client\nHTTP or TCP"])
-    Connect["tubo connect\nrenews Access Lease"]
-    Relay(["tubo relay\ncircuit v2 · reachability only"])
-    Attach["tubo attach + share\nexact invite → Exact Authority"]
-    Origin(["⚙️ Origin Service\nHTTP or TCP/TLS"])
-
-    Client -- "HTTP or TCP" --> Connect
-    Connect -- "libp2p stream\n🔒 lease-authorized" --> Attach
-    Attach -- "HTTP or raw TCP" --> Origin
-    Connect -. "NAT traversal\nfallback" .-> Relay
-    Relay -. "NAT traversal\nfallback" .-> Attach
-
-    style Connect fill:#2563eb,color:#fff,stroke:#1d4ed8
-    style Attach  fill:#2563eb,color:#fff,stroke:#1d4ed8
-    style Relay   fill:#7c3aed,color:#fff,stroke:#6d28d9
-    style Client  fill:#0f172a,color:#e2e8f0,stroke:#334155
-    style Origin  fill:#059669,color:#fff,stroke:#047857
+</header>
+<main id="main">
+  <section class="hero wrap" aria-labelledby="headline">
+    <div class="intro">
+      <div class="kicker"><i></i> Encrypted P2P tunnels</div>
+      <h1 id="headline">Share a service.<br><span>Not your network.</span></h1>
+      <p>Give a teammate access to an API running on your laptop. They connect through their own <code>localhost</code>. You keep control of who can open a connection.</p>
+      <div class="actions">
+        <a class="button" href="#quickstart">Try Tubo <span aria-hidden="true">→</span></a>
+        <a class="secondary" href="docs/getting-started.html">Read the guide <span aria-hidden="true">↗</span></a>
       </div>
+      <div class="platforms">macOS &amp; Linux <b>·</b> HTTP &amp; TCP <b>·</b> No account</div>
     </div>
 
-    <div class="flow-steps">
-      <div class="flow-step">
-        <div class="step-num">1</div>
-        <div class="step-body">
-          <h3>Reachability without trust</h3>
-          <p>A relay provides NAT traversal only — never authorization. A verified, signed public bootstrap bundle is embedded in the binary for zero-config sharing.</p>
+    <div class="sim panel" id="simulator" data-step="request" data-route="direct" aria-label="Connection simulator" role="group">
+      <div class="sim-head">
+        <span class="label">Simulation</span>
+        <div class="switch interactive" role="group" aria-label="Illustrated transport">
+          <button data-route="direct" aria-pressed="true">Direct</button>
+          <button data-route="relay" aria-pressed="false">Via relay</button>
         </div>
       </div>
-      <div class="flow-step">
-        <div class="step-num">2</div>
-        <div class="step-body">
-          <h3>Attach and share</h3>
-          <p>Run <code>tubo attach</code> next to any HTTP API or raw TCP/TLS service, then <code>tubo share</code> mints a one-time exact invite under a dedicated Exact Pipe Authority key.</p>
-        </div>
+      <div class="schematic">
+        <svg viewBox="0 0 540 205" role="img" aria-label="A recipient's local port 9000 connects to the owner's API on port 8080. A relay can carry the encrypted stream.">
+          <defs>
+            <linearGradient id="metal" x2="0.8" y2="1"><stop stop-color="#274058"/><stop offset="1" stop-color="#101b29"/></linearGradient>
+            <linearGradient id="glass" x2="0.4" y2="1"><stop stop-color="#174567"/><stop offset="1" stop-color="#0c1724"/></linearGradient>
+            <g id="server" stroke-linejoin="round">
+              <path d="M-43 0 1-20 43-1 0 20Z" fill="url(#metal)"/>
+              <path d="M-43 0v15L0 36V20Z" fill="#112739"/><path d="M0 20 43-1v15L0 36Z" fill="#0a1623"/>
+              <path d="M-34 12l12 6M25 15l11-5" stroke-width="2"/><path d="M-9 24l2 1" stroke="#61f3cb" stroke-width="3"/>
+            </g>
+            <path id="straight" d="M135 109H405"/>
+            <path id="detour" d="M135 109h23q10 0 18-10l32-44q8-10 20-10h84q12 0 20 10l32 44q8 10 18 10h23"/>
+          </defs>
+          <g fill="none" stroke="#324459" stroke-width="1.5" stroke-dasharray="4 5">
+            <use href="#straight"/><use href="#detour"/>
+          </g>
+          <g class="route" fill="none" stroke="currentColor" stroke-width="2.5">
+            <use class="straight" href="#straight"/><use class="detour" href="#detour"/>
+          </g>
+          <g class="hop" stroke="currentColor" fill="#101a26">
+            <circle cx="270" cy="45" r="17"/>
+            <path d="m261 43 9-5 9 5-9 5zM261 48l9 5 9-5" fill="none" stroke-width="1.6"/>
+          </g>
+          <text class="hop" x="270" y="17">RELAY</text>
+          <g stroke="#6dc9fa" stroke-width="1.4" stroke-linejoin="round">
+            <path d="M48 124V65q0-6 5-8l63 21q6 2 6 9v54Z" fill="url(#glass)"/>
+            <path d="M54 119V65l62 20v53Z" fill="#081521"/>
+            <path d="m48 124 74 17-30 17-73-23Z" fill="url(#metal)"/>
+            <path d="M19 135v5l73 24 30-18v-5l-30 17Z" fill="#102433"/>
+            <path d="m64 84 7 8-7 4m12 5 11 4" stroke="#6be8c7" stroke-width="2.7" fill="none"/>
+            <path d="m55 131 45 12m-53-8 45 13" stroke="#5b91ae"/>
+            <use href="#server" x="453" y="117"/><use href="#server" x="453" y="95"/><use href="#server" x="453" y="73"/>
+          </g>
+          <g class="gate" transform="translate(270 109)">
+            <circle r="31" fill="currentColor" opacity=".09"/><circle r="24" fill="#0e1922" stroke="currentColor"/>
+            <g stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round">
+              <path class="lock" d="M-6-2v-5a6 6 0 1 1 12 0v5M0 3v3M-9-2H9v13H-9Z"/>
+              <path class="denied" d="M-7-7 7 7M7-7-7 7"/>
+            </g>
+          </g>
+          <text x="82" y="182">Recipient</text><text x="453" y="182">Owner</text>
+          <text class="port" x="82" y="200">127.0.0.1:9000</text><text class="port" x="453" y="200">127.0.0.1:8080</text>
+          <text id="signal" x="270" y="158">ENCRYPTED</text>
+        </svg>
       </div>
-      <div class="flow-step">
-        <div class="step-num">3</div>
-        <div class="step-body">
-          <h3>Redeem the invite once</h3>
-          <p>The recipient redeems the invite exactly once — proving identity with a challenge response — and receives a durable accepted binding plus a short-lived Access Lease.</p>
-        </div>
+      <div class="stages interactive" role="group" aria-label="Example stage">
+        <button data-step="invite" aria-pressed="false">1. Share</button>
+        <button data-step="redeem" aria-pressed="false">2. Connect</button>
+        <button data-step="request" aria-pressed="true">3. Request</button>
+        <button data-step="revoke" aria-pressed="false">4. Revoke</button>
       </div>
-      <div class="flow-step">
-        <div class="step-num">4</div>
-        <div class="step-body">
-          <h3>Every open is lease-checked</h3>
-          <p>Leases expire in minutes and renew through the durable binding; revocation fences old access immediately. Raw duplex bytes flow after the authorized handshake — no cloud proxy in the data path.</p>
-        </div>
-      </div>
-    </div>
-  </div>
-</section>
-
-<!-- ===== FEATURES ===== -->
-<section id="features">
-  <div class="container">
-    <div class="section-header centered">
-      <div class="section-eyebrow">Features</div>
-      <h2 class="section-title">Everything you need, nothing you don't</h2>
-      <p class="section-sub">Tubo is small, self-hosted, and built on open standards.</p>
-    </div>
-    <div class="features-grid">
-
-      <div class="feature-card">
-        <div class="feature-icon" style="background:#eff6ff">🔒</div>
-        <h3>End-to-end encrypted</h3>
-        <p>All traffic travels over libp2p Noise-encrypted streams. No relay or gateway sees plaintext data — only the origin service and the authorized client do.</p>
-      </div>
-
-      <div class="feature-card">
-        <div class="feature-icon" style="background:#f0fdf4">🌐</div>
-        <h3>Works behind NAT</h3>
-        <p>Uses libp2p circuit relay v2 and hole punching to traverse NAT and firewalls. No inbound ports required on service hosts.</p>
-      </div>
-
-      <div class="feature-card">
-        <div class="feature-icon" style="background:#faf5ff">🔑</div>
-        <h3>One-time exact invites</h3>
-        <p>Every share mints a single-use, owner-signed invite bound to one exact Pipe. Redemption requires a fresh challenge-response proof of identity — and an invite can be revoked even before it is redeemed.</p>
-      </div>
-
-      <div class="feature-card">
-        <div class="feature-icon" style="background:#fff7ed">🏗️</div>
-        <h3>Private swarm (PSK)</h3>
-        <p>Generate a swarm key with <code>tubo keygen swarm</code> and share it among your nodes for a fully isolated private network.</p>
-      </div>
-
-      <div class="feature-card">
-        <div class="feature-icon" style="background:#f0fdf4">🎟️</div>
-        <h3>Short-lived Access Leases</h3>
-        <p>Every remote Pipe open requires a verifiable Access Lease with a lifetime of minutes, minted by a dedicated Exact Pipe Authority. Pipe IDs, routes, and invites alone never authorize anything.</p>
-      </div>
-
-      <div class="feature-card">
-        <div class="feature-icon" style="background:#eff6ff">🗂️</div>
-        <h3>Durable bindings, instant revocation</h3>
-        <p>Accepted relationships survive restarts and invite expiry, renewing short-lived leases per open. <code>tubo revoke</code> fences invites, sessions, or all Pipe access at an advancing authorization epoch.</p>
-      </div>
-
-      <div class="feature-card">
-        <div class="feature-icon" style="background:#fdf4ff">⚡</div>
-        <h3>HTTP and raw TCP/TLS</h3>
-        <p>Publish classic HTTP APIs or raw <code>tcp://...</code> targets. TLS passthrough works end-to-end because Tubo can expose a local raw TCP listener instead of forcing HTTP bridging.</p>
-      </div>
-
-      <div class="feature-card">
-        <div class="feature-icon" style="background:#fff7ed">🔄</div>
-        <h3>Fail-closed by design</h3>
-        <p>Invalid signatures, wrong subjects, expired or revoked leases, stale epochs, or unavailable revocation state always deny. Bound decoders and raw duplex bytes after the handshake keep the data plane lean.</p>
-      </div>
-
-      <div class="feature-card">
-        <div class="feature-icon" style="background:#f0fdf4">🤖</div>
-        <h3>AI &amp; LLM ready</h3>
-        <p>Expose LM Studio, Ollama, or any OpenAI-compatible API to collaborators. Streams and WebSocket upgrades work transparently.</p>
-      </div>
-
-    </div>
-  </div>
-</section>
-
-<!-- ===== QUICKSTART ===== -->
-<section id="quickstart" class="quickstart">
-  <div class="container">
-    <div class="section-header">
-      <div class="section-eyebrow">Quickstart</div>
-      <h2 class="section-title">Up and running in minutes</h2>
-      <p class="section-sub">Three commands on two machines and you have a working encrypted tunnel.</p>
-    </div>
-
-    <div class="tab-group" style="max-width:860px">
-      <div class="tabs">
-        <button class="tab-btn active" onclick="switchTab(this,0)">Public network</button>
-        <button class="tab-btn" onclick="switchTab(this,1)">Private swarm</button>
-        <button class="tab-btn" onclick="switchTab(this,2)">LM Studio / Ollama</button>
-      </div>
-
-      <!-- PUBLIC -->
-      <div class="tab-panel active">
-        <div class="code-block" style="border-radius:0 var(--radius-lg) var(--radius-lg)">
-          <button class="copy-code" onclick="copyCode(this)">Copy</button>
-          <pre><span class="hl-comment"># — Machine A: attach, then share a one-time exact invite —</span>
-<span class="hl-prompt">$</span> <span class="hl-cmd">tubo attach</span> <span class="hl-val">http://127.0.0.1:8080</span> <span class="hl-flag">--name</span> <span class="hl-val">myapi</span> <span class="hl-flag">-d</span>
-
-<span class="hl-ok">✓</span> <span class="hl-info">pipe/myapi ready</span>
-<span class="hl-prompt">$</span> <span class="hl-cmd">tubo share</span> <span class="hl-val">pipe/myapi</span>
-<span class="hl-info">one-time invite; expires in 10m0s</span>
-
-<span class="hl-comment"># — Machine B: redeem the invite, get a local endpoint —</span>
-<span class="hl-prompt">$</span> <span class="hl-cmd">tubo connect</span> <span class="hl-flag">--token</span> <span class="hl-val">&lt;invite&gt;</span> <span class="hl-flag">--local</span> <span class="hl-val">127.0.0.1:9000</span> <span class="hl-flag">-d</span>
-
-<span class="hl-ok">✓</span> <span class="hl-info">http://127.0.0.1:9000  →  myapi  (Access Lease per open)</span>
-
-<span class="hl-prompt">$</span> <span class="hl-cmd">curl</span> http://127.0.0.1:9000/healthz
-<span class="hl-ok">OK</span></pre>
-        </div>
-      </div>
-
-      <!-- PRIVATE -->
-      <div class="tab-panel">
-        <div class="code-block" style="border-radius:0 var(--radius-lg) var(--radius-lg)">
-          <button class="copy-code" onclick="copyCode(this)">Copy</button>
-          <pre><span class="hl-comment"># — Relay host (public IP): start the relay —</span>
-<span class="hl-prompt">$</span> <span class="hl-cmd">tubo keygen swarm</span> <span class="hl-flag">--out</span> <span class="hl-val">swarm.key</span>   <span class="hl-comment"># generate once, share to all nodes</span>
-<span class="hl-prompt">$</span> <span class="hl-cmd">tubo relay</span> <span class="hl-flag">--listen</span> <span class="hl-val">/ip4/0.0.0.0/tcp/4001</span> <span class="hl-flag">--public-addr</span> <span class="hl-val">/ip4/1.2.3.4/tcp/4001</span> <span class="hl-flag">--swarm-key</span> <span class="hl-val">./swarm.key</span>
-
-<span class="hl-comment"># — Service host: join the overlay, attach, share —</span>
-<span class="hl-prompt">$</span> <span class="hl-cmd">tubo join overlay</span> <span class="hl-flag">--relay</span> <span class="hl-val">/ip4/1.2.3.4/tcp/4001/p2p/12D3...</span> <span class="hl-flag">--swarm-key</span> <span class="hl-val">./swarm.key</span>
-<span class="hl-prompt">$</span> <span class="hl-cmd">tubo attach</span> <span class="hl-val">http://127.0.0.1:8080</span> <span class="hl-flag">--name</span> <span class="hl-val">myapi</span> <span class="hl-flag">-d</span>
-<span class="hl-prompt">$</span> <span class="hl-cmd">tubo share</span> <span class="hl-val">pipe/myapi</span>
-
-<span class="hl-comment"># — Client host: join, redeem the invite, connect —</span>
-<span class="hl-prompt">$</span> <span class="hl-cmd">tubo join overlay</span> <span class="hl-flag">--relay</span> <span class="hl-val">/ip4/1.2.3.4/tcp/4001/p2p/12D3...</span> <span class="hl-flag">--swarm-key</span> <span class="hl-val">./swarm.key</span>
-<span class="hl-prompt">$</span> <span class="hl-cmd">tubo connect</span> <span class="hl-flag">--token</span> <span class="hl-val">&lt;invite&gt;</span> <span class="hl-flag">--local</span> <span class="hl-val">127.0.0.1:9000</span> <span class="hl-flag">-d</span></pre>
-        </div>
-      </div>
-
-      <!-- LM STUDIO -->
-      <div class="tab-panel">
-        <div class="code-block" style="border-radius:0 var(--radius-lg) var(--radius-lg)">
-          <button class="copy-code" onclick="copyCode(this)">Copy</button>
-          <pre><span class="hl-comment"># — On the machine running LM Studio (port 1234) —</span>
-<span class="hl-prompt">$</span> <span class="hl-cmd">tubo attach</span> <span class="hl-val">http://127.0.0.1:1234</span> <span class="hl-flag">--name</span> <span class="hl-val">lmstudio</span> <span class="hl-flag">-d</span>
-
-<span class="hl-ok">✓</span> <span class="hl-info">Service published   name=lmstudio</span>
-<span class="hl-ok">✓</span> <span class="hl-info">Share token         tubo connect --token eyJ...</span>
-
-<span class="hl-comment"># — On the client machine —</span>
-<span class="hl-prompt">$</span> <span class="hl-cmd">tubo connect</span> <span class="hl-flag">--token</span> <span class="hl-val">eyJ...</span> <span class="hl-flag">--local</span> <span class="hl-val">127.0.0.1:51234</span> <span class="hl-flag">-d</span>
-
-<span class="hl-comment"># Use the OpenAI-compatible endpoint as if it were local</span>
-<span class="hl-prompt">$</span> <span class="hl-cmd">curl</span> http://127.0.0.1:51234/v1/chat/completions \
-    <span class="hl-flag">-H</span> <span class="hl-str">"Content-Type: application/json"</span> \
-    <span class="hl-flag">-d</span> <span class="hl-str">'{"model":"local-model","messages":[{"role":"user","content":"Hello"}]}'</span>
-
-<span class="hl-comment"># Works with Ollama too</span>
-<span class="hl-prompt">$</span> <span class="hl-cmd">tubo attach</span> <span class="hl-val">http://127.0.0.1:11434</span> <span class="hl-flag">--name</span> <span class="hl-val">ollama</span> <span class="hl-flag">-d</span>
-
-<span class="hl-comment"># And raw TLS/TCP passthrough is first-class too</span>
-<span class="hl-prompt">$</span> <span class="hl-cmd">tubo attach</span> <span class="hl-val">tcp://127.0.0.1:8443</span> <span class="hl-flag">--name</span> <span class="hl-val">tlsdemo</span> <span class="hl-flag">-d</span></pre>
-        </div>
+      <div class="readout" aria-live="polite" aria-atomic="true">
+        <code id="result">GET / → 200 OK</code>
+        <p id="explanation">The owner checks the lease before opening the API. In this example the encrypted stream goes directly between peers.</p>
       </div>
     </div>
+  </section>
 
-    <p style="margin-top:24px;font-size:.9rem;color:var(--text-2)">
-      Want the full picture?
-      <a href="docs/getting-started.html">Read the Getting Started guide →</a>
-    </p>
-  </div>
-</section>
-
-<!-- ===== USE CASES ===== -->
-<section id="use-cases">
-  <div class="container">
-    <div class="section-header centered">
-      <div class="section-eyebrow">Use cases</div>
-      <h2 class="section-title">What people build with Tubo</h2>
-    </div>
-    <div class="usecases-grid">
-
-      <div class="usecase-card">
-        <div class="uc-icon">🤖</div>
-        <h3>Share local AI models</h3>
-        <p>Run LM Studio or Ollama on your workstation and give teammates a working API endpoint — no cloud GPU required, and no central proxy in the data path.</p>
-        <div class="uc-tags"><span class="uc-tag">LM Studio</span><span class="uc-tag">Ollama</span><span class="uc-tag">OpenAI API</span></div>
+  <section id="how-it-works" class="band">
+    <div class="wrap" id="features">
+      <div class="kicker">01 / How it works</div>
+      <h2>From one localhost to another.</h2>
+      <div class="steps">
+        <article>
+          <span class="tag">01 &nbsp; tubo attach</span>
+          <h3>Pick one endpoint</h3>
+          <p>Run Tubo next to your service. It creates a named connection called a <strong>Pipe</strong>. Your service stays on loopback. There’s no public URL and no route to your LAN.</p>
+        </article>
+        <article>
+          <span class="tag">02 &nbsp; tubo share</span>
+          <h3>Send a private invite</h3>
+          <p>Send a signed, single-use invite to your teammate. The first person to redeem it within 10 minutes binds their Tubo identity to this Pipe. Treat it like a password.</p>
+        </article>
+        <article>
+          <span class="tag">03 &nbsp; tubo connect</span>
+          <h3>Use your usual tools</h3>
+          <p>Your teammate gets a local port. Each new connection needs a short-lived, signed <strong>Access Lease</strong>. Tubo checks it on the owner’s machine before dialing the service.</p>
+        </article>
       </div>
+    </div>
+  </section>
 
-      <div class="usecase-card">
-        <div class="uc-icon">🔧</div>
-        <h3>Webhook development</h3>
-        <p>Receive webhooks from Stripe, GitHub, or any SaaS directly to your local dev server without ngrok or open firewall rules.</p>
-        <div class="uc-tags"><span class="uc-tag">Webhooks</span><span class="uc-tag">Dev</span><span class="uc-tag">Local</span></div>
+  <section class="wrap section" id="quickstart">
+    <div class="kicker">02 / Quickstart</div>
+    <h2>Try it on two machines.</h2>
+    <p class="lead">Use Bash on macOS or Linux. On the owner’s machine, choose a test API that answers <code>GET /</code> on port 8080. Make sure port 9000 is free on the other machine.</p>
+    <div id="workbench" class="install panel">
+      <div><h3>Install on both machines</h3><p>v0.13.0 · ARM64 / AMD64</p></div>
+      <div class="command"><pre><code>curl -fsSL https://www.tubo.click/install.sh | sh -s -- --version v0.13.0</code></pre></div>
+    </div>
+    <p class="note"><a href="install.sh">Review the installer</a> first. It can replace a writable Tubo on your PATH; otherwise check <code>~/.local/bin</code>. Prefer a manual install? <a href="https://github.com/origama/tubo/releases/tag/v0.13.0">Binaries and checksums ↗</a></p>
+    <details>
+      <summary>No API yet? Start a test service on machine A.</summary>
+      <p>In a separate terminal with Python 3, run this example. It listens only on loopback and returns a fixed message without serving any files. Leave it running during the test, then press Ctrl-C to stop.</p>
+      <div class="command"><pre><code>python3 - &lt;&lt;'PY'
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+class Hello(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/plain')
+        self.end_headers()
+        self.wfile.write(b'Hello from Tubo!\n')
+
+HTTPServer(('127.0.0.1', 8080), Hello).serve_forever()
+PY</code></pre></div>
+    </details>
+    <div class="warning"><strong>Before sharing:</strong> access covers the whole endpoint, including admin routes and write operations. Keep application authentication enabled. Never paste an invite into this site.</div>
+    <div class="terminals">
+      <article class="panel">
+        <div class="term-head"><span>A</span><h3>Owner</h3><small>Port 8080</small></div>
+        <p>Check your API, start the Pipe and create one invite. Send only the invite line over a private channel.</p>
+        <div class="command"><pre><code><b>curl</b> -fsS http://127.0.0.1:8080/ &amp;&amp;
+  printf '\n' &amp;&amp;
+  <b>tubo attach</b> http://127.0.0.1:8080 \
+    --name origin -d &amp;&amp;
+  <b>tubo share</b> pipe/origin</code></pre></div>
+      </article>
+      <article class="panel">
+        <div class="term-head"><span>B</span><h3>Recipient</h3><small>Port 9000</small></div>
+        <p>Paste the invite at the hidden prompt. On v0.13.0, <code>--token</code> can expose it in process arguments. Use a trusted machine.</p>
+        <div class="command"><pre><code>(
+  read -rs -p 'Invite: ' invite || exit 1
+  printf '\n'
+  <b>tubo connect</b> --token "$invite" \
+    --local 127.0.0.1:9000 --name west -d &amp;&amp;
+  <b>curl</b> -fsS http://127.0.0.1:9000/
+)</code></pre></div>
+      </article>
+    </div>
+    <p class="check"><strong>What success looks like:</strong> both curl commands return your API’s response (<code>Hello from Tubo!</code> with the test service). <code>ready</code> on B means the local port is listening. It doesn’t mean the owner’s service answered.</p>
+    <details>
+      <summary>How do I stop, reconnect or revoke access?</summary>
+      <p>On B, use <code>tubo stop pipe/west</code>. Once stopped, <code>tubo start pipe/west -d</code> uses the saved relationship without another invite. On A, <code>tubo stop pipe/origin</code> pauses sharing. Stopping is not revoking.</p>
+      <p>To block new opens for <strong>all existing recipients</strong>, run <code>tubo revoke pipe-access pipe/origin</code> on A. For access again, issue a fresh invite. See <a href="docs/access-control.html">revocation options</a>.</p>
+    </details>
+    <details>
+      <summary>What if I don’t get a response?</summary>
+      <p>Test the service directly on A. Check <code>tubo version</code> and <code>tubo ps</code> on both machines, then <code>tubo logs pipe/west</code> on B. If the invite expired before redemption, request a new one. Don’t post invites or private keys in bug reports.</p>
+      <p>The public bootstrap bundled with v0.13.0 expires on <strong>23 February 2027 at 00:00 UTC</strong>. After that the default bootstrap requires an updated build with a valid bundle. Check <a href="https://github.com/origama/tubo/releases">releases</a> before relying on it.</p>
+    </details>
+    <details>
+      <summary>Building from source? Keep invites out of process arguments.</summary>
+      <p>Only if <code>tubo connect --help</code> lists <code>--token-stdin</code>, use this <strong>instead of</strong> the recipient command above. This flag is not in v0.13.0. Leave shell tracing off.</p>
+      <div class="command"><pre><code>( read -rs -p 'Invite: ' invite &amp;&amp; printf '%s\n' "$invite" ) |
+  <b>tubo connect</b> --token-stdin --local 127.0.0.1:9000 --name west -d &amp;&amp;
+  <b>curl</b> -fsS http://127.0.0.1:9000/</code></pre></div>
+    </details>
+  </section>
+
+  <section class="band" id="security">
+    <div class="wrap split">
+      <div><div class="kicker">03 / Security model</div><h2>Who can open <br>the next connection?</h2><a href="docs/security.html">Read the security model ↗</a></div>
+      <div class="answers">
+        <article><h3>Only a peer with valid access</h3><p>The invite sets up a durable relationship. It cannot open a Pipe by itself. For each open, the owner verifies the signed lease, the recipient’s identity proof, the exact Pipe, expiry and revocation state. If a required check fails, the service isn’t dialed.</p></article>
+        <article><h3>A relay can forward, not authorize</h3><p>By default, a signed list bundled with Tubo points to <code>relay.tubo.click</code> to help peers find a route. Tubo can connect directly or use the relay when networks get in the way. Traffic between Tubo peers is encrypted either way. A relay can see connection metadata and interrupt traffic, but cannot read the payload or grant itself access. You can <a href="docs/private-swarm.html">run your own relay</a>.</p></article>
+        <article><h3>Revocation blocks new opens</h3><p>Revoking Pipe access invalidates prior grants for new connections. An existing Session may continue until its lease expires, at most 10 minutes from issuance. Tubo can renew access for future connections, not extend a live stream indefinitely.</p></article>
       </div>
+    </div>
+  </section>
 
-      <div class="usecase-card">
-        <div class="uc-icon">🏠</div>
-        <h3>Self-hosted API access</h3>
-        <p>Expose a Home Assistant, Nextcloud, or Gitea instance to trusted users without touching your router.</p>
-        <div class="uc-tags"><span class="uc-tag">Self-hosted</span><span class="uc-tag">Home network</span></div>
-      </div>
-
-      <div class="usecase-card">
-        <div class="uc-icon">🧪</div>
-        <h3>Remote staging environments</h3>
-        <p>Share a local staging build with a remote reviewer via a one-time signed token. No deployment needed.</p>
-        <div class="uc-tags"><span class="uc-tag">Staging</span><span class="uc-tag">Preview</span><span class="uc-tag">Tokens</span></div>
-      </div>
-
-      <div class="usecase-card">
-        <div class="uc-icon">🏢</div>
-        <h3>Revoke-and-regrant access</h3>
-        <p>Grant a teammate access with one invite; when they leave, revoke Pipe access instantly and re-authorize someone else with a fresh invite at the new epoch.</p>
-        <div class="uc-tags"><span class="uc-tag">Revocation</span><span class="uc-tag">Epochs</span><span class="uc-tag">Team</span></div>
-      </div>
-
-      <div class="usecase-card">
-        <div class="uc-icon">🔬</div>
-        <h3>Edge &amp; IoT services</h3>
-        <p>Publish sensor APIs or edge compute endpoints from devices behind carrier-grade NAT — no static IPs needed.</p>
-        <div class="uc-tags"><span class="uc-tag">IoT</span><span class="uc-tag">Edge</span><span class="uc-tag">NAT</span></div>
-      </div>
-
+  <section id="use-cases" class="wrap section">
+    <div class="kicker" id="tradeoffs">04 / Trade-offs</div>
+    <h2>Is Tubo a fit?</h2>
+    <div class="choices" id="comparison">
+      <article><h3>Use Tubo for one service</h3><p>Review a development API with a teammate, reach a private dashboard from another machine, or connect to a local model server. Both sides run Tubo. Keep sensitive endpoints behind their own access controls.</p></article>
+      <article><h3>Choose another tool when…</h3><p>You need a public webhook or a link anyone can open in a browser, network-wide routing, or an uninterrupted long-running stream. Consider a public reverse proxy, a VPN, or a transport designed for that session lifetime.</p></article>
     </div>
-  </div>
-</section>
-
-<!-- ===== COMPARISON ===== -->
-<section id="comparison" class="comparison">
-  <div class="container">
-    <div class="section-header">
-      <div class="section-eyebrow">Comparison</div>
-      <h2 class="section-title">Tubo vs alternatives</h2>
-      <p class="section-sub">See how Tubo compares to similar tunneling and overlay tools.</p>
-    </div>
-    <div class="compare-table-wrap">
-      <table class="compare-table">
-        <thead>
-          <tr>
-            <th>Capability</th>
-            <th class="highlight">Tubo</th>
-            <th>ngrok</th>
-            <th>Tailscale</th>
-            <th>Cloudflare Tunnel</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td>Self-hostable</td>
-            <td class="highlight"><span class="check">✓</span> Fully</td>
-            <td><span class="partial">~</span> Partial</td>
-            <td><span class="partial">~</span> Headscale</td>
-            <td><span class="cross">✗</span></td>
-          </tr>
-          <tr>
-            <td>No cloud proxy in data path</td>
-            <td class="highlight"><span class="check">✓</span></td>
-            <td><span class="cross">✗</span></td>
-            <td><span class="check">✓</span></td>
-            <td><span class="cross">✗</span></td>
-          </tr>
-          <tr>
-            <td>P2P NAT traversal</td>
-            <td class="highlight"><span class="check">✓</span> libp2p</td>
-            <td><span class="cross">✗</span></td>
-            <td><span class="check">✓</span> WireGuard</td>
-            <td><span class="cross">✗</span></td>
-          </tr>
-          <tr>
-            <td>Signed invites + access leases</td>
-            <td class="highlight"><span class="check">✓</span> Ed25519</td>
-            <td><span class="cross">✗</span></td>
-            <td><span class="cross">✗</span></td>
-            <td><span class="cross">✗</span></td>
-          </tr>
-          <tr>
-            <td>Invite-only / revocable access</td>
-            <td class="highlight"><span class="check">✓</span></td>
-            <td><span class="partial">~</span></td>
-            <td><span class="cross">✗</span></td>
-            <td><span class="partial">~</span></td>
-          </tr>
-          <tr>
-            <td>HTTP API tunneling</td>
-            <td class="highlight"><span class="check">✓</span></td>
-            <td><span class="check">✓</span></td>
-            <td><span class="partial">~</span></td>
-            <td><span class="check">✓</span></td>
-          </tr>
-          <tr>
-            <td>Private swarm (PSK)</td>
-            <td class="highlight"><span class="check">✓</span></td>
-            <td><span class="cross">✗</span></td>
-            <td><span class="cross">✗</span></td>
-            <td><span class="cross">✗</span></td>
-          </tr>
-          <tr>
-            <td>Open source</td>
-            <td class="highlight"><span class="check">✓</span></td>
-            <td><span class="cross">✗</span></td>
-            <td><span class="check">✓</span></td>
-            <td><span class="cross">✗</span></td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    <p style="margin-top:16px;font-size:.85rem;color:var(--text-3)">
-      <a href="docs/comparison.html">See full comparison →</a>
-    </p>
-  </div>
-</section>
-
-<!-- ===== DOCS LANDING ===== -->
-<section id="docs-landing">
-  <div class="container">
-    <div class="section-header centered">
-      <div class="section-eyebrow">Documentation</div>
-      <h2 class="section-title">Explore the docs</h2>
-      <p class="section-sub">Everything from a 5-minute quickstart to the full security model.</p>
-    </div>
-    <div class="docs-grid">
-      <a href="docs/getting-started.html" class="doc-card">
-        <span class="dc-icon">🚀</span>
-        <h3>Getting Started</h3>
-        <p>Install Tubo, attach your first HTTP or TCP/TLS service, and share it with an exact invite in minutes.</p>
-        <span class="dc-arrow">Read guide →</span>
-      </a>
-      <a href="docs/concepts.html" class="doc-card">
-        <span class="dc-icon">🧠</span>
-        <h3>Core Concepts</h3>
-        <p>Understand Services, Pipes, Sessions, Identities, exact Invites, Access Leases, and the trust model.</p>
-        <span class="dc-arrow">Read guide →</span>
-      </a>
-      <a href="docs/cli-reference.html" class="doc-card">
-        <span class="dc-icon">⌨️</span>
-        <h3>CLI Reference</h3>
-        <p>Every command, flag, and environment variable explained with examples.</p>
-        <span class="dc-arrow">Read reference →</span>
-      </a>
-      <a href="docs/private-swarm.html" class="doc-card">
-        <span class="dc-icon">🔐</span>
-        <h3>Private Swarms</h3>
-        <p>Generate a PSK swarm key, distribute it to your nodes, and run a fully isolated private network.</p>
-        <span class="dc-arrow">Read guide →</span>
-      </a>
-      <a href="docs/access-control.html" class="doc-card">
-        <span class="dc-icon">🎟️</span>
-        <h3>Access Control</h3>
-        <p>Exact invites, one-time redemption, Access Leases, revocation, and authorization epochs — the full trust model explained.</p>
-        <span class="dc-arrow">Read guide →</span>
-      </a>
-      <a href="docs/deployment.html" class="doc-card">
-        <span class="dc-icon">🏗️</span>
-        <h3>Deployment</h3>
-        <p>Docker Compose, systemd units, multi-host setup, and production relay configuration.</p>
-        <span class="dc-arrow">Read guide →</span>
-      </a>
-    </div>
-  </div>
-</section>
-
-<!-- ===== FOOTER ===== -->
-<footer class="site-footer">
-  <div class="footer-grid">
-    <div class="footer-brand">
-      <a href="index.html" class="nav-logo" style="color:#fff">
-        <span class="logo-icon">
-          <svg viewBox="0 0 16 16" style="fill:#fff;width:16px;height:16px"><path d="M8 1L1 5v6l7 4 7-4V5L8 1zm0 2.2l4.5 2.6-4.5 2.6L3.5 5.8 8 3.2zM2.5 7.1l5 2.9v4.5L2.5 11.6V7.1zm6 7.4V9.9l5-2.8v4.5l-5 2.9z"/></svg>
-        </span>
-        tubo
-      </a>
-      <p>P2P API tunnels for services behind NAT. Private, encrypted, self-hosted.</p>
-    </div>
-    <div class="footer-col">
-      <h4>Docs</h4>
-      <a href="docs/getting-started.html">Getting Started</a>
-      <a href="docs/concepts.html">Concepts</a>
-      <a href="docs/cli-reference.html">CLI Reference</a>
-      <a href="docs/deployment.html">Deployment</a>
-    </div>
-    <div class="footer-col">
-      <h4>Learn</h4>
-      <a href="docs/private-swarm.html">Private Swarms</a>
-      <a href="docs/access-control.html">Access Control</a>
-      <a href="docs/comparison.html">Comparison</a>
-      <a href="docs/security.html">Security Model</a>
-    </div>
-    <div class="footer-col">
-      <h4>Project</h4>
-      <a href="https://github.com/origama/tubo" target="_blank" rel="noopener">GitHub</a>
-      <a href="https://github.com/origama/tubo/releases" target="_blank" rel="noopener">Releases</a>
-      <a href="https://github.com/origama/tubo/issues" target="_blank" rel="noopener">Issues</a>
-    </div>
-  </div>
-  <div class="footer-bottom">
-    <span>© 2026 Origama. All rights reserved.</span>
-    <span>Built on <a href="https://libp2p.io" target="_blank" rel="noopener">libp2p</a></span>
+  </section>
+</main>
+<footer id="docs-landing">
+  <div class="wrap">
+    <div><strong>tubo</strong><p>© 2026 Origama</p></div>
+    <div><h3>Learn</h3><a href="docs/getting-started.html">Getting started</a><a href="docs/concepts.html">Core concepts</a><a href="docs/access-control.html">Access control</a></div>
+    <div><h3>Reference</h3><a href="docs/cli-reference.html">CLI commands</a><a href="docs/protocol.html">Wire protocol</a><a href="docs/deployment.html">Deployment</a></div>
+    <div><h3>Project</h3><a href="https://github.com/origama/tubo">GitHub ↗</a><a href="https://github.com/origama/tubo/releases">Releases ↗</a><a href="https://github.com/origama/tubo/issues">Report an issue ↗</a></div>
   </div>
 </footer>
-
-<script>
-// Tab switching
-function switchTab(btn, idx) {
-  const group = btn.closest('.tab-group');
-  group.querySelectorAll('.tab-btn').forEach((b,i) => b.classList.toggle('active', i===idx));
-  group.querySelectorAll('.tab-panel').forEach((p,i) => p.classList.toggle('active', i===idx));
-}
-
-// Copy code
-function copyCode(btn) {
-  const pre = btn.nextElementSibling;
-  const text = pre ? pre.innerText : '';
-  navigator.clipboard.writeText(text.trim()).then(() => {
-    btn.textContent = '✓ Copied!';
-    btn.classList.add('copied');
-    setTimeout(() => { btn.textContent = 'Copy'; btn.classList.remove('copied'); }, 2000);
-  });
-}
-
-// Install copy
-document.getElementById('installCopy').addEventListener('click', function() {
-  navigator.clipboard.writeText(document.getElementById('installCmd').textContent.trim()).then(() => {
-    this.textContent = '✓ Copied!';
-    this.classList.add('copied');
-    setTimeout(() => { this.textContent = 'Copy'; this.classList.remove('copied'); }, 2000);
-  });
-});
-</script>
-<script type="module">
-  import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
-  mermaid.initialize({ startOnLoad: true, theme: 'dark', darkMode: true });
-</script>
 </body>
 </html>
