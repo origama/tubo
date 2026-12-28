@@ -329,12 +329,9 @@ func (a App) startDetached(ctx context.Context, state *store.Store, ref string) 
 	if err := state.ReserveRun(ctx, ref, "pipe"); err != nil {
 		return store.Run{}, err
 	}
-	reserved := true
-	defer func() {
-		if reserved {
-			_ = state.DeleteRun(context.Background(), ref)
-		}
-	}()
+	// Before handoff, only this launcher can clean its reservation. After
+	// handoff, cleanup must follow confirmed exit of our specific child.
+	defer cleanupStarting(ctx, state, ref)
 	executable, err := os.Executable()
 	if err != nil {
 		return store.Run{}, err
@@ -353,22 +350,45 @@ func (a App) startDetached(ctx context.Context, state *store.Store, ref string) 
 	if err := command.Start(); err != nil {
 		return store.Run{}, err
 	}
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
-		run, err := state.Run(ctx, ref)
-		if err == nil && run.Status == "ready" && run.PID == command.Process.Pid {
-			_ = command.Process.Release()
-			reserved = false
-			return run, nil
+	// ProcessState is not populated until Wait. Reap exactly once, also on
+	// early bind failure. After readiness the parent CLI exits independently.
+	exited := make(chan struct{})
+	go func() {
+		_ = command.Wait()
+		close(exited)
+	}()
+	readyCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-exited:
+			cleanupExitedChild(ctx, state, ref, command.Process.Pid)
+			return store.Run{}, withTry(errors.New("readiness_failed: child exited before readiness"), "check its logs: tubo logs "+ref)
+		case <-readyCtx.Done():
+			_ = command.Process.Kill()
+			<-exited
+			cleanupExitedChild(ctx, state, ref, command.Process.Pid)
+			return store.Run{}, fmt.Errorf("readiness_failed: child did not become ready: %w", readyCtx.Err())
+		case <-tick.C:
+			run, err := state.Run(readyCtx, ref)
+			if err != nil || run.Status != "ready" || run.PID != command.Process.Pid {
+				continue
+			}
+			if live, err := runProcessLive(run); err != nil || !live {
+				continue
+			}
+			// Identity lookup can block. Recheck both failure signals before
+			// committing success, leaving failure cleanup to the outer select.
+			select {
+			case <-exited:
+			case <-readyCtx.Done():
+			default:
+				return run, nil
+			}
 		}
-		if command.ProcessState != nil && command.ProcessState.Exited() {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
 	}
-	_ = command.Process.Kill()
-	_ = command.Wait()
-	return store.Run{}, errors.New("readiness_failed: child did not become ready")
 }
 
 // runPipeInternal is the hidden _run-pipe entry used by detached children.
@@ -378,7 +398,27 @@ func (a App) runPipeInternal(ctx context.Context, state *store.Store, f flags) e
 	acquirer := appRuntime.NewLazyUseCaseAccessAcquirer(a.newUseCases(state), func() (usecase.ReachabilityAcquirer, error) {
 		return appRuntime.NewExactReachabilityAcquirer(ctx, state, protocol.ID(usecaseRenewalProtocol))
 	})
-	return appRuntime.RunPipe(ctx, state, f.args[0], acquirer)
+	ref := f.args[0]
+	if err := validateStartRef(ref); err != nil {
+		return err
+	}
+	if appRuntime.RunSource() != "detached" {
+		return runPipeForeground(ctx, state, ref, acquirer)
+	}
+	if err := state.ClaimDetachedRun(ctx, ref); err != nil {
+		return err
+	}
+	defer cleanupStarting(ctx, state, ref)
+	return appRuntime.RunPipe(ctx, state, ref, acquirer)
+}
+
+// Store.Pipe also accepts a Pipe ID. Lifecycle operations must reserve the
+// canonical ref used by the runtime, never another row keyed by that ID.
+func validateStartRef(ref string) error {
+	if parsed, err := domain.ParseRef(ref); err != nil || parsed.Kind != domain.KindPipe || parsed.String() != ref {
+		return errors.New("invalid_input: start requires a pipe ref like pipe/<name>; see 'tubo start --help'")
+	}
+	return nil
 }
 
 // start runs the pipe runtime in the foreground and returns when it stops.
@@ -387,6 +427,9 @@ func (a App) start(ctx context.Context, state *store.Store, f flags) error {
 		return errors.New("invalid_input: start requires a pipe ref; see 'tubo start --help'")
 	}
 	ref := f.args[0]
+	if err := validateStartRef(ref); err != nil {
+		return err
+	}
 	if f.bools["detach"] {
 		a.progressf("starting %s...\n", ref)
 		run, err := a.startDetached(ctx, state, ref)
@@ -1053,8 +1096,24 @@ func reserveForeground(ctx context.Context, state *store.Store, ref, kind string
 }
 
 func cleanupStarting(ctx context.Context, state *store.Store, ref string) {
-	if run, err := state.Run(ctx, ref); err == nil && run.Status == "starting" {
-		_ = state.DeleteRun(ctx, ref)
+	ctx = context.WithoutCancel(ctx)
+	if run, err := state.Run(ctx, ref); err == nil && run.Status == "starting" && run.PID == os.Getpid() {
+		if live, err := runProcessLive(run); err == nil && live {
+			_ = state.DeleteRun(ctx, run)
+		}
+	}
+}
+
+// Called only after Wait. A killed child cannot run its own deferred cleanup.
+// Preserve any replacement or unverifiable row for normal reconciliation.
+func cleanupExitedChild(ctx context.Context, state *store.Store, ref string, pid int) {
+	ctx = context.WithoutCancel(ctx)
+	run, err := state.Run(ctx, ref)
+	if err != nil || run.PID != pid {
+		return
+	}
+	if _, err := store.ProcessIdentity(pid); errors.Is(err, store.ErrProcessGone) {
+		_ = state.DeleteRun(ctx, run)
 	}
 }
 

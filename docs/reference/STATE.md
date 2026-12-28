@@ -143,7 +143,7 @@ authorization status
 started/updated timestamps
 ```
 
-New `runs.process_identity` and `scope_sync_leases.holder_process_identity` values are opaque `v2:` SHA-256 fingerprints, not command lines. An initial reservation has no identity. For actual processes the input is the PID, kernel process name and start instant (macOS: `kern.proc.pid`; Linux: `/proc` start ticks plus boot ID). Neither arguments nor the environment are inputs. Missing process metadata fails closed; the runtime requires macOS or Linux with these facilities available. A confirmed exit or zombie differs from a lookup error. If identity cannot be established, the CLI preserves the run and does not treat that failure as permission to replace or signal it. This is a local PID-reuse check, not cryptographic proof of executable provenance or a substitute for the sync lease's random fencing token.
+New `runs.process_identity` and `scope_sync_leases.holder_process_identity` values are opaque `v2:` SHA-256 fingerprints, not command lines. New `starting` reservations include the reserving process PID and fingerprint. Old PID-less reservations retain the 30-second stale threshold. For actual processes the input is the PID, kernel process name and start instant (macOS: `kern.proc.pid`; Linux: `/proc` start ticks plus boot ID). Neither arguments nor the environment are inputs. Missing process metadata fails closed; the runtime requires macOS or Linux with these facilities available. A confirmed exit or zombie differs from a lookup error. If identity cannot be established, the CLI preserves the run and does not treat that failure as permission to replace or signal it. This is a local PID-reuse check, not cryptographic proof of executable provenance or a substitute for the sync lease's random fencing token.
 
 Upgrade from v0.13.0 does not rewrite an active registry or change the schema. When reading a legacy `PID:lstart command` row, Tubo captures the current fingerprint and returns it only if the complete old `ps` identity still matches. A mismatch (including changed locale, time zone or truncation) leaves the row unverified; never signal by PID alone. Stop old runs with the matching binary before upgrading where possible. Old binaries do not understand new fingerprints; avoid concurrent lifecycle management by different versions. Existing rows, WAL files and backups can still contain historical command arguments until replaced or removed; protect them as sensitive data. Reading a row is not secure erasure.
 
@@ -155,13 +155,12 @@ Session rows record the observed stream transport (`direct`, `relayed` or `unkno
 
 ## Detached startup
 
-1. reserve a run identity transactionally;
-2. spawn the child;
-3. wait for the explicit readiness contract;
-4. commit PID/process identity and ready state;
-5. print success.
+1. Reserve the canonical Pipe ref with the live launcher's PID and fingerprint.
+2. Spawn the child. Before opening a listener it conditionally transfers the `starting` row from its matching parent to its own PID and fingerprint.
+3. The child commits runtime identity and `ready` state. The launcher waits for readiness or actual child exit, with a 15-second readiness budget.
+4. Report success only for a matching live child. On cancellation or timeout, kill and wait for that child. Early exit fails immediately; retain diagnostics in the Pipe log.
 
-Any failure after spawn kills and waits for the owned child, removes/resolves the reservation, retains diagnostic logs, and returns failure.
+Cleanup matches the observed ref, PID and start time; a losing cleanup must not delete a replacement run. Canceled starts still attempt cleanup. If interrupted before cleanup, a subsequent start can reclaim a provably stale reservation; live and unverifiable owners remain protected. CLI removal also checks for a new registration in the definition-deletion transaction. Definition-only repository operations retain their independent contract.
 
 ## Backups and migrations
 

@@ -106,6 +106,10 @@ This is **seam-only transitional** evidence: the canonical Scope-independent exa
 
 **Stop rule:** fail on any lost write, wrong schema or mode, integrity failure, unexpected error or worker timeout. For a new failure capture the stage, SQLite code, initial journal/schema state, lock holder and duration before changing policy. Do not retry transactions or attribute the historical private-HTTP incident above to this reproduction. This corrects the supported startup path, not a phase advancement or proof of all lifecycle races.
 
+### P0.3 — concurrent lifecycle
+
+On Darwin/arm64 the local HTTP fixture reproduced an occupied-port child exiting while its launcher still waited the full readiness timeout (15.2 s). After the lifecycle change, three consecutive runs passed the extended integration: two pairs, forced bind failure, foreground crash, five competing starts on the stale ref, concurrent status reads, HTTP on the other pair, stop, restart and integrity checks. In a separate interruption run a test-only wrapper sent TERM to its own Python driver after observing `pipe/extra` in detached `starting` state. Exit 143 propagated; zero fixture processes or directories remained. This is local evidence only, not a supervised reboot or a distributed soak.
+
 ## Journey A — zero-config exact share (A0)
 
 Clean machine A runs `tubo attach http://127.0.0.1:8080` and receives exact invite. Clean machine B runs `tubo connect --token <invite>`. Real traffic succeeds.

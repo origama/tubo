@@ -106,6 +106,7 @@ type Run struct {
 	Kind            string    `json:"kind"`
 	PID             int       `json:"pid"`
 	ProcessIdentity string    `json:"-"`
+	observedStart   string    // Exact persisted generation, including noncanonical legacy timestamps.
 	Source          string    `json:"source"`
 	Status          string    `json:"status"`
 	PeerID          string    `json:"peer_id,omitempty"`
@@ -649,6 +650,16 @@ func (s *Store) Pipes(ctx context.Context) ([]domain.PipeSpec, error) {
 }
 
 func (s *Store) DeletePipe(ctx context.Context, ref string) (string, error) {
+	return s.deletePipe(ctx, ref, false)
+}
+
+// DeleteIdlePipe is the CLI lifecycle operation, unlike the definition-only
+// repository port. Do not remove a Pipe if a new start won after stop.
+func (s *Store) DeleteIdlePipe(ctx context.Context, ref string) (string, error) {
+	return s.deletePipe(ctx, ref, true)
+}
+
+func (s *Store) deletePipe(ctx context.Context, ref string, requireIdle bool) (string, error) {
 	tx, err := s.beginWriteTx(ctx)
 	if err != nil {
 		return "", err
@@ -660,6 +671,15 @@ func (s *Store) DeletePipe(ctx context.Context, ref string) (string, error) {
 			return "", fmt.Errorf("%w: %s", domain.ErrNotFound, ref)
 		}
 		return "", err
+	}
+	if requireIdle {
+		var registered bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM runs WHERE primary_ref=?)`, ref).Scan(&registered); err != nil {
+			return "", err
+		}
+		if registered {
+			return "", fmt.Errorf("conflict: %s has a registered run", ref)
+		}
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT ref,spec FROM pipes WHERE ref<>?`, ref)
 	if err != nil {
@@ -1553,12 +1573,44 @@ func (s *Store) RecordInScope(ctx context.Context, scope, pipeID string) (Record
 }
 
 func (s *Store) ReserveRun(ctx context.Context, ref, kind string) error {
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err := s.db.ExecContext(ctx, `INSERT INTO runs(primary_ref,kind,pid,process_identity,source,status,peer_id,address,started_at,updated_at) VALUES(?,?,0,'','foreground','starting','','',?,?)`, ref, kind, now, now)
+	pid := os.Getpid()
+	identity, err := ProcessIdentity(pid)
 	if err != nil {
-		return fmt.Errorf("conflict: run already exists for %s: %w", ref, err)
+		return fmt.Errorf("capture reservation identity: %w", err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err = s.db.ExecContext(ctx, `INSERT INTO runs(primary_ref,kind,pid,process_identity,source,status,peer_id,address,started_at,updated_at) VALUES(?,?,?,?,'foreground','starting','','',?,?)`, ref, kind, pid, identity, now, now)
+	if err != nil {
+		var sqliteErr *sqlite.Error
+		if errors.As(err, &sqliteErr) && sqliteErr.Code() == sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY {
+			return fmt.Errorf("conflict: run already exists for %s: %w", ref, err)
+		}
+		return fmt.Errorf("reserve run: %w", err)
 	}
 	return nil
+}
+
+// ClaimDetachedRun transfers the existing reservation from the launching
+// process to its child before the child opens any listener. A stale child
+// cannot claim a replacement launcher's reservation.
+func (s *Store) ClaimDetachedRun(ctx context.Context, ref string) error {
+	parent := os.Getppid()
+	if parent <= 1 {
+		return errors.New("conflict: detached launcher no longer present")
+	}
+	owner, err := ProcessIdentity(parent)
+	if err != nil {
+		return fmt.Errorf("verify detached launcher: %w", err)
+	}
+	pid := os.Getpid()
+	identity, err := ProcessIdentity(pid)
+	if err != nil {
+		return fmt.Errorf("capture detached process: %w", err)
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE runs SET pid=?, process_identity=?, source='detached', updated_at=?
+		WHERE primary_ref=? AND kind='pipe' AND status='starting' AND pid=? AND process_identity=?`,
+		pid, identity, time.Now().UTC().Format(time.RFC3339Nano), ref, parent, owner)
+	return checkRunChange(ref, result, err)
 }
 
 func (s *Store) PutRun(ctx context.Context, v Run) error {
@@ -1594,6 +1646,7 @@ func (s *Store) Run(ctx context.Context, ref string) (Run, error) {
 	}
 	if err == nil {
 		v.ProcessIdentity = runIdentity(v.PID, v.ProcessIdentity)
+		v.observedStart = started
 		v.StartedAt, _ = time.Parse(time.RFC3339Nano, started)
 		v.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updated)
 	}
@@ -1613,15 +1666,34 @@ func (s *Store) Runs(ctx context.Context) ([]Run, error) {
 			return nil, err
 		}
 		v.ProcessIdentity = runIdentity(v.PID, v.ProcessIdentity)
+		v.observedStart = a
 		v.StartedAt, _ = time.Parse(time.RFC3339Nano, a)
 		v.UpdatedAt, _ = time.Parse(time.RFC3339Nano, b)
 		out = append(out, v)
 	}
 	return out, rows.Err()
 }
-func (s *Store) DeleteRun(ctx context.Context, ref string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM runs WHERE primary_ref=?`, ref)
-	return err
+
+// DeleteRun removes only the observed generation. The status may transition
+// to stopped while waiting for exit, but PID and start time must still match.
+func (s *Store) DeleteRun(ctx context.Context, observed Run) error {
+	result, err := s.db.ExecContext(ctx, `DELETE FROM runs WHERE primary_ref=? AND pid=? AND started_at=?`,
+		observed.PrimaryRef, observed.PID, observed.observedStart)
+	return checkRunChange(observed.PrimaryRef, result, err)
+}
+
+func checkRunChange(ref string, result sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return fmt.Errorf("conflict: run changed for %s", ref)
+	}
+	return nil
 }
 
 func (s *Store) PutSupervisor(ctx context.Context, value Supervisor) error {

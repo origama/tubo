@@ -685,14 +685,21 @@ func prepareRunStart(ctx context.Context, state *store.Store, ref string, reuseR
 		return store.Run{}, err
 	}
 	if run.Status == "starting" {
-		return store.Run{}, fmt.Errorf("conflict: %s is already starting", ref)
+		switch localPipeStatus(run, nil) {
+		case "stale":
+			return store.Run{}, state.DeleteRun(ctx, run)
+		case "starting":
+			return store.Run{}, fmt.Errorf("conflict: %s is already starting", ref)
+		default:
+			return store.Run{}, fmt.Errorf("conflict: cannot verify process identity for %s; preserving run", ref)
+		}
 	}
 	live, err := runProcessLive(run)
 	if err != nil {
 		return store.Run{}, err
 	}
 	if !live {
-		return store.Run{}, state.DeleteRun(ctx, ref)
+		return store.Run{}, state.DeleteRun(ctx, run)
 	}
 	if run.Status == "ready" && reuseReady {
 		return run, nil
@@ -704,6 +711,10 @@ func prepareRunStart(ctx context.Context, state *store.Store, ref string, reuseR
 }
 
 func signalRun(run store.Run) error {
+	// A startup owner can still be the launching CLI, not the runtime.
+	if run.Status == "starting" {
+		return fmt.Errorf("conflict: %s is still starting", run.PrimaryRef)
+	}
 	live, err := runProcessLive(run)
 	if err != nil {
 		return err
@@ -725,7 +736,7 @@ func stopRunAndWait(ctx context.Context, state *store.Store, run store.Run) erro
 	if err := waitForRunExit(ctx, run); err != nil {
 		return err
 	}
-	return state.DeleteRun(ctx, run.PrimaryRef)
+	return state.DeleteRun(ctx, run)
 }
 
 func waitForRunExit(ctx context.Context, run store.Run) error {
@@ -790,7 +801,7 @@ func staleRuns(ctx context.Context, state *store.Store) ([]string, error) {
 		}
 		stale := false
 		if run.PID <= 0 {
-			stale = run.Status == "stopped" || time.Since(run.UpdatedAt) > 30*time.Second
+			stale = run.Status == "stopped" || (run.Status == "starting" && localPipeStatus(run, nil) == "stale")
 		} else {
 			live, err := runProcessLive(run)
 			if err != nil {
@@ -799,7 +810,7 @@ func staleRuns(ctx context.Context, state *store.Store) ([]string, error) {
 			stale = !live
 		}
 		if stale {
-			if err := state.DeleteRun(ctx, run.PrimaryRef); err != nil {
+			if err := state.DeleteRun(ctx, run); err != nil {
 				return nil, err
 			}
 			removed = append(removed, run.PrimaryRef)
@@ -839,13 +850,13 @@ func (a App) remove(ctx context.Context, state *store.Store, f flags) error {
 				if err := stopRunAndWait(ctx, state, run); err != nil {
 					return err
 				}
-			} else if err := state.DeleteRun(ctx, ref.String()); err != nil {
+			} else if err := state.DeleteRun(ctx, run); err != nil {
 				return err
 			}
 		} else if !errors.Is(runErr, domain.ErrNotFound) {
 			return runErr
 		}
-		key, err := state.DeletePipe(ctx, ref.String())
+		key, err := state.DeleteIdlePipe(ctx, ref.String())
 		if err != nil {
 			return err
 		}
