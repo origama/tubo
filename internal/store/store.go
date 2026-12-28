@@ -15,7 +15,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/origama/tubo/internal/domain"
 )
@@ -218,12 +219,16 @@ func openWithDriver(ctx context.Context, driverName string) (*Store, error) {
 			return nil, fmt.Errorf("chmod %s: %w", dir, err)
 		}
 	}
-	dsn := "file:" + filepath.Join(home, "state.db") + "?_txlock=immediate&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
+	dsn := "file:" + filepath.Join(home, "state.db") + "?_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
 	db, err := sql.Open(driverName, dsn)
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(8)
+	if err := enableWAL(ctx, db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("enable SQLite WAL: %w", err)
+	}
 	s := &Store{db: db, home: home}
 	if err := s.migrate(ctx); err != nil {
 		db.Close()
@@ -237,6 +242,36 @@ func openWithDriver(ctx context.Context, driverName string) (*Store, error) {
 		}
 	}
 	return s, nil
+}
+
+// WAL is persistent database state, unlike busy_timeout and foreign_keys.
+// Concurrent first opens can fail the mode switch immediately with SQLITE_BUSY
+// despite busy_timeout. Retry only this idempotent step, never a migration or
+// commit. Do not start another attempt after a full native busy wait.
+func enableWAL(ctx context.Context, db *sql.DB) error {
+	retryUntil := time.Now().Add(250 * time.Millisecond)
+	for delay := 5 * time.Millisecond; ; delay *= 2 {
+		var mode string
+		err := db.QueryRowContext(ctx, `PRAGMA journal_mode=WAL`).Scan(&mode)
+		if err == nil {
+			if mode != "wal" {
+				return errors.New("database did not enter WAL mode")
+			}
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		var sqliteErr *sqlite.Error
+		if !errors.As(err, &sqliteErr) || sqliteErr.Code()&0xff != sqlite3.SQLITE_BUSY || time.Now().Add(delay).After(retryUntil) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
+	}
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -264,7 +299,7 @@ func (s *Store) SecretPath(parts ...string) string {
 func (s *Store) migrate(ctx context.Context) error {
 	tx, err := s.beginWriteTx(ctx)
 	if err != nil {
-		return err
+		return fmt.Errorf("begin schema migration: %w", err)
 	}
 	defer tx.Rollback()
 	if err := ctx.Err(); err != nil {

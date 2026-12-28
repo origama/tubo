@@ -14,6 +14,8 @@ Unit and integration tests provide determinism and negative coverage. Docker val
 
 `make contract` includes [offline installer failure cases](INSTALLER.md). `make audit` is a separate network-dependent CI check using a pinned `govulncheck` against `./cmd/tubo`; it does not install a tool into `PATH`. Review imported but uncalled advisories separately. Local authority and carrier test hosts bind to TCP loopback rather than choosing an arbitrary VPN or LAN interface.
 
+`go test ./internal/store -run 'TestConcurrentProcessOpen|TestEnableWAL|TestWALAndConnectionSettings' -count=10` repeats the [shared-home startup checks](ARCHITECTURE_ACCEPTANCE.md#p03--shared-home-startup-2). Each 20-process batch uses a temporary home and a 30-second process timeout. No running Tubo installation is needed.
+
 ### P0 development verification — 2026-12-28
 
 Local Darwin/arm64, Go 1.26.12, working tree based on `8180899`: `make verify-local`, `go vet ./...`, `go mod verify`, `make audit` and workflow lint passed. `govulncheck` v1.11.0 also reported no findings on the final `CGO_ENABLED=0` Darwin and Linux arm64/amd64 binaries. Only the native Darwin/arm64 executable was run. A scan is a point-in-time check against known advisories, not proof of absence of vulnerabilities.

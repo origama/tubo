@@ -71,6 +71,8 @@ schema_migrations
 
 SQLite in WAL mode using a pure-Go driver is the preferred first implementation, subject to a small spike for cross-compilation and lock behavior. Write-bearing Store transactions use database-native `BEGIN IMMEDIATE` arbitration, reserving SQLite's one writer before mutation-controlling reads while leaving WAL readers and the configured pool available. A different embedded store requires an ADR demonstrating equal transaction, crash, migration, query, and operational properties.
 
+**Current startup policy (schema 14, P0.3):** `Store.Open` sets and verifies persistent `journal_mode=WAL` once per Store before migration, not on every pooled connection. Foreign keys and `busy_timeout(5000)` remain per connection. Only a typed SQLite `BUSY` primary code during WAL initialization can schedule another attempt (5, 10, 20, 40, 80 ms; no retry scheduled beyond a 250 ms window). Backoff observes cancellation. This is not a wall-clock deadline: a native SQLite call can still wait for its busy timeout. A non-WAL result, another error or exhausted contention fails startup. Migration, writer acquisition and commit are not replayed. A failure at `begin schema migration` is distinct from `enable SQLite WAL`.
+
 Transactions enforce:
 
 - create-if-missing/reuse-if-compatible/conflict;
