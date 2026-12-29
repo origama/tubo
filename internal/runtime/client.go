@@ -27,23 +27,30 @@ import (
 	"github.com/origama/tubo/internal/store"
 )
 
-func OpenOverlayHost(ctx context.Context, state *store.Store, keyName string) (host.Host, string, error) {
-	return openOverlayHost(ctx, state, keyName, nil, nil, "")
+// Network binds all host acquisitions of one invocation to the same public
+// bootstrap reader. The zero value selects the embedded production source.
+type Network struct {
+	Bootstrap  reachability.BootstrapSource
+	HostListen []string // explicit host bindings for isolated deployments
 }
 
-func OpenOverlayHostWithReporter(ctx context.Context, state *store.Store, keyName string, reporter coremetrics.Reporter) (host.Host, string, error) {
-	return openOverlayHost(ctx, state, keyName, reporter, nil, "")
+func (n Network) OpenOverlayHost(ctx context.Context, state *store.Store, keyName string) (host.Host, string, error) {
+	return n.openOverlayHost(ctx, state, keyName, nil, nil, "")
 }
 
-func openOverlayHost(ctx context.Context, state *store.Store, keyName string, reporter coremetrics.Reporter, observer NetworkOperationObserver, scope string) (host.Host, string, error) {
-	relay, key, reachabilityMode, err := relayOrBootstrap(ctx, state)
+func (n Network) OpenOverlayHostWithReporter(ctx context.Context, state *store.Store, keyName string, reporter coremetrics.Reporter) (host.Host, string, error) {
+	return n.openOverlayHost(ctx, state, keyName, reporter, nil, "")
+}
+
+func (n Network) openOverlayHost(ctx context.Context, state *store.Store, keyName string, reporter coremetrics.Reporter, observer NetworkOperationObserver, scope string) (host.Host, string, error) {
+	relay, key, reachabilityMode, err := n.relayOrBootstrap(ctx, state)
 	if err != nil {
 		return nil, "", err
 	}
 	if observer != nil {
 		observer(scope)
 	}
-	h, err := node.Open(ctx, node.Options{KeyFile: state.SecretPath("nodes", keyName+".key"), SwarmKeyFile: key, Private: reachabilityMode == "private", BandwidthReporter: reporter})
+	h, err := node.Open(ctx, node.Options{Listen: n.HostListen, KeyFile: state.SecretPath("nodes", keyName+".key"), SwarmKeyFile: key, Private: reachabilityMode == "private", BandwidthReporter: reporter})
 	if err != nil {
 		return nil, "", err
 	}
@@ -57,10 +64,8 @@ func openOverlayHost(ctx context.Context, state *store.Store, keyName string, re
 // relayOrBootstrap returns the relay dial target for host acquisition. When a
 // user overlay is configured it is returned unchanged (prototype-era scoped
 // flows). When no overlay is configured, the zero-config path resolves the
-// verified signed bootstrap bundle; with no production trust material installed
-// (A0, issue #45) that resolution fails closed deterministically with
-// ErrNoBootstrapBundle — never a hardcoded address or temporary provider.
-func relayOrBootstrap(ctx context.Context, state *store.Store) (relay, swarmKey, mode string, err error) {
+// verified signed bootstrap bundle. Invalid configuration is not absence.
+func (n Network) relayOrBootstrap(ctx context.Context, state *store.Store) (relay, swarmKey, mode string, err error) {
 	relay, swarmKey, mode, err = state.Overlay(ctx)
 	if err == nil {
 		return relay, swarmKey, mode, nil
@@ -68,7 +73,7 @@ func relayOrBootstrap(ctx context.Context, state *store.Store) (relay, swarmKey,
 	if !errors.Is(err, domain.ErrNotFound) {
 		return "", "", "", err
 	}
-	provider, rerr := reachability.ResolveDefault(ctx)
+	provider, rerr := n.Bootstrap.Resolve(ctx)
 	if rerr != nil {
 		return "", "", "", rerr
 	}
@@ -279,6 +284,7 @@ type NetworkOperationObserver func(scope string)
 // FetchRecordsOptions controls caller-visible refresh behavior. Force skips
 // only persisted retry cooldown; authority request and verification bounds remain.
 type FetchRecordsOptions struct {
+	Network                  Network
 	Force                    bool
 	NetworkOperationObserver NetworkOperationObserver
 	// ScopeSyncLease fences periodic owner final writes. Foreground callers
@@ -324,7 +330,7 @@ func FetchRecordsWithOptions(ctx context.Context, state *store.Store, scope stri
 	if err != nil {
 		return fail(err)
 	}
-	h, _, err := openOverlayHost(ctx, state, fmt.Sprintf("query-%d", os.Getpid()), nil, options.NetworkOperationObserver, scope)
+	h, _, err := options.Network.openOverlayHost(ctx, state, fmt.Sprintf("query-%d", os.Getpid()), nil, options.NetworkOperationObserver, scope)
 	if err != nil {
 		return fail(err)
 	}

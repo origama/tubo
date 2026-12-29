@@ -7,13 +7,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/origama/tubo/internal/reachability"
 	"github.com/origama/tubo/internal/reachability/bundle"
 	"github.com/theupdateframework/go-tuf/v2/metadata"
 	"github.com/theupdateframework/go-tuf/v2/metadata/config"
@@ -115,7 +115,8 @@ func validateRoot(data []byte) error {
 	return nil
 }
 
-func (c client) verify(chain *trustedmetadata.TrustedMetadata, raw []byte, now time.Time) (*bundle.Bundle, error) {
+func (c client) material(chain *trustedmetadata.TrustedMetadata, raw []byte, now time.Time) (*reachability.SignedBootstrap, error) {
+	deadline := chain.Root.Signed.Expires
 	// The experiment uses an exclusive upper bound for every layer, even
 	// when a library considers equality with the expiration instant valid.
 	for _, until := range []time.Time{chain.Root.Signed.Expires, chain.Timestamp.Signed.Expires,
@@ -123,19 +124,24 @@ func (c client) verify(chain *trustedmetadata.TrustedMetadata, raw []byte, now t
 		if !now.Before(until) {
 			return nil, &metadata.ErrExpiredMetadata{Msg: "bootstrap metadata expired"}
 		}
+		if until.Before(deadline) {
+			deadline = until
+		}
 	}
 	pin, err := bootstrapPin(chain.Root)
 	if err != nil {
 		return nil, err
 	}
-	b, err := bundle.ParseVerify(raw, []bundle.Root{pin}, now)
+	return &reachability.SignedBootstrap{Raw: raw, Pin: pin, PeerID: c.peer, FreshUntil: deadline}, nil
+}
+
+func (c client) verify(chain *trustedmetadata.TrustedMetadata, raw []byte, now time.Time) (*bundle.Bundle, error) {
+	in, err := c.material(chain, raw, now)
 	if err != nil {
 		return nil, err
 	}
-	if b.PeerID != c.peer {
-		return nil, fmt.Errorf("unexpected relay: %w", bundle.ErrIdentityMismatch)
-	}
-	return b, nil
+	b, _, err := in.Verify(now)
+	return b, err
 }
 
 func (c client) refresh(ctx context.Context, repo mirror) error {
@@ -200,9 +206,21 @@ func (c client) offline(ctx context.Context) (*bundle.Bundle, error) {
 	return c.offlineAt(ctx, time.Now())
 }
 
-// Never equate 'active file present' with 'still authorized by current metadata'.
-// Recheck the chain on every offline read, including an interrupted update.
 func (c client) offlineAt(ctx context.Context, now time.Time) (*bundle.Bundle, error) {
+	b, _, err := reachability.BootstrapSource(c.source).Verify(ctx, now)
+	return b, err
+}
+
+func (c client) source(ctx context.Context, now time.Time) (reachability.SignedBootstrap, error) {
+	in, err := c.installed(ctx, now)
+	if err != nil {
+		return reachability.SignedBootstrap{}, err
+	}
+	return *in, nil
+}
+
+// Recheck the chain on every offline read, including an interrupted update.
+func (c client) installed(ctx context.Context, now time.Time) (*reachability.SignedBootstrap, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -242,5 +260,5 @@ func (c client) offlineAt(ctx context.Context, now time.Time) (*bundle.Bundle, e
 	if err := info.VerifyLengthHashes(raw); err != nil {
 		return nil, err
 	}
-	return c.verify(trusted, raw, now)
+	return c.material(trusted, raw, now)
 }

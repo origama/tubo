@@ -30,10 +30,18 @@ type Options struct {
 	KeyFile           string
 	ExpectedPeerID    string // require an existing host identity when set
 	SwarmKeyFile      string
-	Listen            string
+	Listen            []string // complete libp2p listen set; empty uses TCP and QUIC defaults
 	Private           bool
 	RelayService      bool
 	BandwidthReporter coremetrics.Reporter
+}
+
+// DefaultListen preserves the ordinary TCP and ephemeral QUIC pair.
+func DefaultListen(tcp string) []string {
+	if tcp == "" {
+		tcp = "/ip4/0.0.0.0/tcp/0"
+	}
+	return []string{tcp, "/ip4/0.0.0.0/udp/0/quic-v1"}
 }
 
 func Open(ctx context.Context, options Options) (host.Host, error) {
@@ -42,12 +50,12 @@ func Open(ctx context.Context, options Options) (host.Host, error) {
 		return nil, err
 	}
 	listen := options.Listen
-	if listen == "" {
-		listen = "/ip4/0.0.0.0/tcp/0"
+	if len(listen) == 0 {
+		listen = DefaultListen("")
 	}
 	opts := []libp2p.Option{
 		libp2p.Identity(identity),
-		libp2p.ListenAddrStrings(listen, "/ip4/0.0.0.0/udp/0/quic-v1"),
+		libp2p.ListenAddrStrings(listen...),
 		libp2p.DisableMetrics(),
 		libp2p.EnableRelay(),
 		libp2p.EnableHolePunching(holepunch.DirectDialTimeout(5 * time.Second)),

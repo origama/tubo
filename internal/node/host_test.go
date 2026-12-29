@@ -146,12 +146,12 @@ func assertCircuitShape(t *testing.T, address, relayPeer, ownerPeer string) {
 func TestEnsureRelayClearsDialBackoffAndReserves(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	relay, err := Open(ctx, Options{KeyFile: filepath.Join(t.TempDir(), "relay.key"), Listen: "/ip4/127.0.0.1/tcp/0", RelayService: true})
+	relay, err := Open(ctx, Options{KeyFile: filepath.Join(t.TempDir(), "relay.key"), Listen: []string{"/ip4/127.0.0.1/tcp/0"}, RelayService: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer relay.Close()
-	client, err := Open(ctx, Options{KeyFile: filepath.Join(t.TempDir(), "client.key"), Listen: "/ip4/127.0.0.1/tcp/0", Private: true})
+	client, err := Open(ctx, Options{KeyFile: filepath.Join(t.TempDir(), "client.key"), Listen: []string{"/ip4/127.0.0.1/tcp/0"}, Private: true})
 	if err != nil {
 		t.Fatal(err)
 	}

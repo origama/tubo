@@ -46,7 +46,7 @@ func authorizedOpenResult(sessionID string) wire.OpenResult {
 	return wire.OpenResult{OK: true, SessionID: sessionID, Protocol: "2.0"}
 }
 
-func RunPipe(ctx context.Context, state *store.Store, identifier string, exactAccess openauth.AccessAcquirer) error {
+func (n Network) RunPipe(ctx context.Context, state *store.Store, identifier string, exactAccess openauth.AccessAcquirer) error {
 	spec, ownerKey, grant, err := state.Pipe(ctx, identifier)
 	if err != nil {
 		return err
@@ -54,15 +54,15 @@ func RunPipe(ctx context.Context, state *store.Store, identifier string, exactAc
 	runtimeInfof("starting %s", spec.Ref)
 	switch spec.Ingress.Kind {
 	case domain.IngressTubo:
-		return runPublishedPipe(ctx, state, spec, ownerKey, grant)
+		return n.runPublishedPipe(ctx, state, spec, ownerKey, grant)
 	case domain.IngressLocal:
-		return runLocalPipe(ctx, state, spec, exactAccess)
+		return n.runLocalPipe(ctx, state, spec, exactAccess)
 	default:
 		return fmt.Errorf("unsupported runtime ingress %s", spec.Ingress.Kind)
 	}
 }
 
-func runPublishedPipe(ctx context.Context, state *store.Store, spec domain.PipeSpec, ownerKeyFile, publishGrant string) error {
+func (n Network) runPublishedPipe(ctx context.Context, state *store.Store, spec domain.PipeSpec, ownerKeyFile, publishGrant string) error {
 	nodeRuntime := NewNodeRuntime(ctx)
 	defer nodeRuntime.Close()
 	pipeRuntime, err := nodeRuntime.NewPipeRuntime()
@@ -74,7 +74,7 @@ func runPublishedPipe(ctx context.Context, state *store.Store, spec domain.PipeS
 		// wire exact authorizer, install tunnel handler and redemption handler,
 		// serve. No discovery, no publish grant, no membership, no scope sync,
 		// no record announcement. Remote open still requires canonical AccessLease.
-		return runScopeLessPublishedPipe(ctx, state, spec, ownerKeyFile, nodeRuntime, pipeRuntime)
+		return n.runScopeLessPublishedPipe(ctx, state, spec, ownerKeyFile, nodeRuntime, pipeRuntime)
 	}
 	// Target resolution is derived from the spec through the Pipe Engine. A
 	// Service target is resolved locally; a Pipe target is validated against
@@ -92,12 +92,12 @@ func runPublishedPipe(ctx context.Context, state *store.Store, spec domain.PipeS
 			return err
 		}
 	}
-	relay, swarm, transport, err := relayOrBootstrap(ctx, state)
+	relay, swarm, transport, err := n.relayOrBootstrap(ctx, state)
 	if err != nil {
 		return err
 	}
 	bandwidth := coremetrics.NewBandwidthCounter()
-	h, err := node.Open(ctx, node.Options{KeyFile: state.SecretPath("nodes", strings.ReplaceAll(spec.Ref.String(), "/", "-")+".key"), SwarmKeyFile: swarm, Private: transport == "private", BandwidthReporter: bandwidth})
+	h, err := node.Open(ctx, node.Options{Listen: n.HostListen, KeyFile: state.SecretPath("nodes", strings.ReplaceAll(spec.Ref.String(), "/", "-")+".key"), SwarmKeyFile: swarm, Private: transport == "private", BandwidthReporter: bandwidth})
 	if err != nil {
 		return err
 	}
@@ -265,7 +265,7 @@ func runPublishedPipe(ctx context.Context, state *store.Store, spec domain.PipeS
 		_ = state.PutRun(context.Background(), run)
 		runtimeInfof("stopped %s", spec.Ref)
 	}()
-	stopSync, err := StartScopeSync(ctx, state, spec.Scope.String(), spec.Ref.String())
+	stopSync, err := n.StartScopeSync(ctx, state, spec.Scope.String(), spec.Ref.String())
 	if err != nil {
 		return err
 	}
@@ -348,7 +348,7 @@ type tunnelServer struct {
 	downstreamOpener engine.DownstreamOpener
 }
 
-func runLocalPipe(ctx context.Context, state *store.Store, spec domain.PipeSpec, exactAccess openauth.AccessAcquirer) error {
+func (n Network) runLocalPipe(ctx context.Context, state *store.Store, spec domain.PipeSpec, exactAccess openauth.AccessAcquirer) error {
 	nodeRuntime := NewNodeRuntime(ctx)
 	defer nodeRuntime.Close()
 	pipeRuntime, err := nodeRuntime.NewPipeRuntime()
@@ -376,7 +376,7 @@ func runLocalPipe(ctx context.Context, state *store.Store, spec domain.PipeSpec,
 	// initial lease never
 	// blocks reconnection.
 	if _, bindErr := state.GetRemotePipeBinding(ctx, spec.Target.Name); bindErr == nil {
-		return runLocalPipeExact(ctx, state, spec, nodeRuntime, pipeRuntime, pipeEngine, exactAccess)
+		return n.runLocalPipeExact(ctx, state, spec, nodeRuntime, pipeRuntime, pipeEngine, exactAccess)
 	} else if !errors.Is(bindErr, domain.ErrNotFound) {
 		return fmt.Errorf("persistence_failed: remote pipe binding: %w", bindErr)
 	}
@@ -394,7 +394,7 @@ func runLocalPipe(ctx context.Context, state *store.Store, spec domain.PipeSpec,
 		return err
 	}
 	bandwidth := coremetrics.NewBandwidthCounter()
-	h, relayAddress, err := OpenOverlayHostWithReporter(ctx, state, strings.ReplaceAll(spec.Ref.String(), "/", "-"), bandwidth)
+	h, relayAddress, err := n.OpenOverlayHostWithReporter(ctx, state, strings.ReplaceAll(spec.Ref.String(), "/", "-"), bandwidth)
 	if err != nil {
 		return err
 	}
@@ -423,12 +423,13 @@ func runLocalPipe(ctx context.Context, state *store.Store, spec domain.PipeSpec,
 		_ = state.PutRun(context.Background(), run)
 		runtimeInfof("stopped %s", spec.Ref)
 	}()
-	stopSync, err := StartScopeSync(ctx, state, record.Scope.String(), spec.Ref.String())
+	stopSync, err := n.StartScopeSync(ctx, state, record.Scope.String(), spec.Ref.String())
 	if err != nil {
 		return err
 	}
 	defer stopSync()
 	resolver := newLocalPipeRecordResolver(record)
+	resolver.network = n
 	go resolver.periodicallyResolve(ctx, state)
 	go func() { <-ctx.Done(); listener.Close() }()
 	go func() {
@@ -467,9 +468,10 @@ const (
 // raw tunnels retain their stream; only a setup that has not reached OpenOK may
 // use a newly resolved endpoint.
 type localPipeRecordResolver struct {
-	mu     sync.RWMutex
-	record discovery.PipeRecord
-	fetch  func(context.Context, *store.Store, string, FetchRecordsOptions) ([]discovery.PipeRecord, error)
+	network Network
+	mu      sync.RWMutex
+	record  discovery.PipeRecord
+	fetch   func(context.Context, *store.Store, string, FetchRecordsOptions) ([]discovery.PipeRecord, error)
 
 	refreshMu    sync.Mutex
 	lastRecovery time.Time
@@ -518,7 +520,7 @@ func (r *localPipeRecordResolver) resolve(ctx context.Context, state *store.Stor
 		r.lastRecovery = now
 	}
 	current := r.current()
-	records, err := r.fetch(ctx, state, current.Scope.String(), FetchRecordsOptions{})
+	records, err := r.fetch(ctx, state, current.Scope.String(), FetchRecordsOptions{Network: r.network})
 	if err != nil {
 		return false, err
 	}
@@ -983,7 +985,7 @@ func copyDuplex(a, b io.ReadWriteCloser) (int64, int64) {
 // It opens a baseline L1 host, wires the exact authorizer, installs the
 // tunnel handler and the redemption handler, and serves. No discovery,
 // no publish grant, no membership, no scope sync, no record announcement.
-func runScopeLessPublishedPipe(
+func (n Network) runScopeLessPublishedPipe(
 	ctx context.Context,
 	state *store.Store,
 	spec domain.PipeSpec,
@@ -1002,12 +1004,13 @@ func runScopeLessPublishedPipe(
 	}
 
 	// Open baseline L1 host using configured overlay or bootstrap.
-	relay, swarm, transport, err := relayOrBootstrap(ctx, state)
+	relay, swarm, transport, err := n.relayOrBootstrap(ctx, state)
 	if err != nil {
 		return err
 	}
 	bandwidth := coremetrics.NewBandwidthCounter()
 	h, err := node.Open(ctx, node.Options{
+		Listen:            n.HostListen,
 		KeyFile:           state.SecretPath("nodes", strings.ReplaceAll(spec.Ref.String(), "/", "-")+".key"),
 		SwarmKeyFile:      swarm,
 		Private:           transport == "private",
@@ -1098,7 +1101,7 @@ func runScopeLessPublishedPipe(
 // through the injected access acquirer (ephemeral lease cache or
 // post-acceptance renewal over the runtime's own host), then opens the remote
 // tunnel. No discovery, no Scope, no membership, no PipeRecord.
-func runLocalPipeExact(
+func (n Network) runLocalPipeExact(
 	ctx context.Context,
 	state *store.Store,
 	spec domain.PipeSpec,
@@ -1108,7 +1111,7 @@ func runLocalPipeExact(
 	exactAccess openauth.AccessAcquirer,
 ) error {
 	bandwidth := coremetrics.NewBandwidthCounter()
-	h, relayAddress, err := OpenOverlayHostWithReporter(ctx, state, strings.ReplaceAll(spec.Ref.String(), "/", "-"), bandwidth)
+	h, relayAddress, err := n.OpenOverlayHostWithReporter(ctx, state, strings.ReplaceAll(spec.Ref.String(), "/", "-"), bandwidth)
 	if err != nil {
 		return err
 	}
