@@ -157,10 +157,7 @@ func (p *Provider) Open(ctx context.Context, h host.Host, proto protocol.ID) (no
 	return node.WrapStream(stream), nil
 }
 
-// Resolver supplies the currently installed, verified bootstrap provider for
-// zero-config reachability. In A0 there is deliberately no production trust
-// material (issue #45 ratifies it), so the default resolver fails closed rather
-// than inventing or hardcoding a provider.
+// Resolver supplies a verified bootstrap provider for zero-config reachability.
 type Resolver struct {
 	provide func(context.Context) (*Provider, error)
 }
@@ -168,7 +165,7 @@ type Resolver struct {
 // DefaultResolver returns the resolver backed by the currently embedded
 // production trust set.
 func DefaultResolver() Resolver {
-	return Resolver{provide: defaultBootstrap}
+	return Resolver{provide: BootstrapSource(nil).Resolve}
 }
 
 // ResolveDefault resolves the embedded zero-config bootstrap.
@@ -192,14 +189,14 @@ func (r Resolver) WithProvider(p *Provider) Resolver {
 	return Resolver{provide: func(context.Context) (*Provider, error) { return p, nil }}
 }
 
-// defaultBootstrap is the production trust set: the embedded signed
-// bootstrap bundle is verified against the pinned production root and
-// parsed into a Provider. Fail-closed on corrupt/missing/expired/not-yet-
-// valid/unpinned/wrong-role/wrong-peer bundle.
-func defaultBootstrap(context.Context) (*Provider, error) {
-	b, err := bundle.VerifyProduction(time.Now())
+// Resolve reads and verifies the selected source before constructing a dial target.
+func (s BootstrapSource) Resolve(ctx context.Context) (*Provider, error) {
+	b, until, err := s.Verify(ctx, time.Now())
 	if err != nil {
-		return nil, fmt.Errorf("reachability: production bundle: %w", err)
+		return nil, fmt.Errorf("reachability: public bootstrap: %w", err)
+	}
+	if !time.Now().Before(until) {
+		return nil, bundle.ErrExpired
 	}
 	addrs := make([]ma.Multiaddr, 0, len(b.Addresses))
 	for _, addr := range b.Addresses {

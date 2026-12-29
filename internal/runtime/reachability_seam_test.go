@@ -189,7 +189,7 @@ func TestOpenOverlayHostZeroConfigResolutionSucceeds(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer state.Close()
-	h, _, err := OpenOverlayHost(ctx, state, "zero-config")
+	h, _, err := (Network{}).OpenOverlayHost(ctx, state, "zero-config")
 	if h != nil {
 		_ = h.Close()
 	}

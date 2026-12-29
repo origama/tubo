@@ -21,9 +21,6 @@ type ownerRedemptionLocator struct {
 }
 
 func newOwnerRedemptionLocator(state *store.Store, resolveDefault func(context.Context) (*reachability.Provider, error)) ownerRedemptionLocator {
-	if resolveDefault == nil {
-		resolveDefault = reachability.ResolveDefault
-	}
 	return ownerRedemptionLocator{
 		state:           state,
 		resolveDefault:  resolveDefault,

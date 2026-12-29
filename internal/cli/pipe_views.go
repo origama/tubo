@@ -341,7 +341,7 @@ func pipeRefreshErrorClass(err error) string {
 }
 
 func (a App) refreshPipeRecords(ctx context.Context, state *store.Store, scope string, force bool) error {
-	options := appRuntime.FetchRecordsOptions{Force: force, NetworkOperationObserver: a.networkOperationObserver}
+	options := appRuntime.FetchRecordsOptions{Network: a.Network, Force: force, NetworkOperationObserver: a.networkOperationObserver}
 	if a.fetchRecords != nil {
 		return a.fetchRecords(ctx, state, scope, options)
 	}

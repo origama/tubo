@@ -48,6 +48,9 @@ type App struct {
 	LogLevel                                              string
 	// UseCases is the L4 composition root, wired by Run when the store opens.
 	UseCases usecase.UseCases
+	// Network is supplied by the executable, including on detached re-entry.
+	// Its zero value uses only the embedded, signed public bootstrap.
+	Network appRuntime.Network
 	// fetchRecords, networkOperationObserver, resolveDefault and now are
 	// test seams; nil values use production behavior.
 	fetchRecords             func(context.Context, *store.Store, string, appRuntime.FetchRecordsOptions) error
@@ -152,7 +155,7 @@ func (a App) Run(ctx context.Context, args []string) error {
 		return a.keygenSwarm(f)
 	case "doctor":
 		if f.bool("bootstrap-only") {
-			return a.emitDoctor(f, []doctorCheck{bootstrapCheck(a.currentTime())})
+			return a.emitDoctor(f, []doctorCheck{a.bootstrapCheck(ctx)})
 		}
 	}
 	state, err := store.Open(ctx)
@@ -188,7 +191,11 @@ func (a App) newUseCases(state *store.Store) usecase.UseCases {
 		store.NewPipeRepoAdapter(state),
 	)
 	uc.Secrets = state.SecretPath()
-	uc.OwnerLocator = newOwnerRedemptionLocator(state, a.resolveDefault)
+	resolve := a.resolveDefault
+	if resolve == nil {
+		resolve = a.Network.Bootstrap.Resolve
+	}
+	uc.OwnerLocator = newOwnerRedemptionLocator(state, resolve)
 	uc.RedemptionProtocol = usecaseRedemptionProtocol
 	uc.Redemption = appRuntime.NewExactRedemptionClient(state.SecretPath())
 	uc.Renewal = appRuntime.NewExactRenewalClient(state.SecretPath())
@@ -211,7 +218,7 @@ func (a App) newUseCases(state *store.Store) usecase.UseCases {
 // its own via runPipeInternal.
 func (a App) newPipeAcquirer(ctx context.Context, state *store.Store) openauth.AccessAcquirer {
 	return appRuntime.NewLazyUseCaseAccessAcquirer(a.newUseCases(state), func() (usecase.ReachabilityAcquirer, error) {
-		return appRuntime.NewExactReachabilityAcquirer(ctx, state, protocol.ID(usecaseRenewalProtocol))
+		return a.Network.NewExactReachabilityAcquirer(ctx, state, protocol.ID(usecaseRenewalProtocol))
 	})
 }
 
@@ -347,6 +354,11 @@ func (a App) startDetached(ctx context.Context, state *store.Store, ref string) 
 	defer logFile.Close()
 	command := exec.Command(executable, "_run-pipe", ref)
 	command.Env = append(os.Environ(), "TUBO_RUN_SOURCE=detached")
+	if a.Network.Bootstrap != nil {
+		// A function cannot cross exec. Require the executable to reconstruct
+		// its reader; this marker never carries trust material or selects a pin.
+		command.Env = append(command.Env, "TUBO_RUN_REQUIRE_BOOTSTRAP_SOURCE=1")
+	}
 	command.Stdout = logFile
 	command.Stderr = logFile
 	command.Stdin = nil
@@ -398,21 +410,22 @@ func (a App) startDetached(ctx context.Context, state *store.Store, ref string) 
 // The detached child process is its own composition root: it composes the
 // neutral exact access acquirer (over the renewal protocol) and injects it.
 func (a App) runPipeInternal(ctx context.Context, state *store.Store, f flags) error {
-	acquirer := appRuntime.NewLazyUseCaseAccessAcquirer(a.newUseCases(state), func() (usecase.ReachabilityAcquirer, error) {
-		return appRuntime.NewExactReachabilityAcquirer(ctx, state, protocol.ID(usecaseRenewalProtocol))
-	})
+	if appRuntime.RunSource() == "detached" && os.Getenv("TUBO_RUN_REQUIRE_BOOTSTRAP_SOURCE") == "1" && a.Network.Bootstrap == nil {
+		return errors.New("reachability_unavailable: required bootstrap source missing in detached child")
+	}
+	acquirer := a.newPipeAcquirer(ctx, state)
 	ref := f.args[0]
 	if err := validateStartRef(ref); err != nil {
 		return err
 	}
 	if appRuntime.RunSource() != "detached" {
-		return runPipeForeground(ctx, state, ref, acquirer)
+		return a.runPipeForeground(ctx, state, ref, acquirer)
 	}
 	if err := state.ClaimDetachedRun(ctx, ref); err != nil {
 		return err
 	}
 	defer cleanupStarting(ctx, state, ref)
-	return appRuntime.RunPipe(ctx, state, ref, acquirer)
+	return a.Network.RunPipe(ctx, state, ref, acquirer)
 }
 
 // Store.Pipe also accepts a Pipe ID. Lifecycle operations must reserve the
@@ -452,7 +465,7 @@ func (a App) start(ctx context.Context, state *store.Store, f flags) error {
 	}
 	a.progressf("starting %s...\n", ref)
 	a.progressf("Ctrl-C to stop\n")
-	return runPipeForeground(ctx, state, ref, a.newPipeAcquirer(ctx, state))
+	return a.runPipeForeground(ctx, state, ref, a.newPipeAcquirer(ctx, state))
 }
 
 // statusWord renders created/reused for a mutation result.
@@ -562,7 +575,7 @@ func (a App) attach(ctx context.Context, state *store.Store, f flags) error {
 	}
 	a.progressf("starting pipe/%s...\n", result.PipeRef.Name)
 	a.progressf("Ctrl-C to stop\n")
-	return runPipeForeground(ctx, state, result.PipeRef.String(), a.newPipeAcquirer(ctx, state))
+	return a.runPipeForeground(ctx, state, result.PipeRef.String(), a.newPipeAcquirer(ctx, state))
 }
 
 // share mints a one-time exact invite. The raw invite is the sole stdout
@@ -593,7 +606,7 @@ func (a App) share(ctx context.Context, _ *store.Store, f flags) error {
 // starts no runtime: acceptable access is reacquired later through the
 // durable binding (tubo connect --remote <pipe-id>).
 func (a App) accept(ctx context.Context, state *store.Store, f flags) error {
-	reach, reachErr := appRuntime.NewExactReachabilityAcquirer(ctx, state, protocol.ID(usecaseRedemptionProtocol))
+	reach, reachErr := a.Network.NewExactReachabilityAcquirer(ctx, state, protocol.ID(usecaseRedemptionProtocol))
 	if reachErr != nil {
 		return fmt.Errorf("reachability_unavailable: %w", reachErr)
 	}
@@ -625,7 +638,7 @@ func (a App) connect(ctx context.Context, state *store.Store, f flags) error {
 	if token != "" {
 		proto = usecaseRedemptionProtocol
 	}
-	reach, reachErr := appRuntime.NewExactReachabilityAcquirer(ctx, state, protocol.ID(proto))
+	reach, reachErr := a.Network.NewExactReachabilityAcquirer(ctx, state, protocol.ID(proto))
 	if reachErr != nil {
 		return fmt.Errorf("reachability_unavailable: %w", reachErr)
 	}
@@ -659,7 +672,7 @@ func (a App) connect(ctx context.Context, state *store.Store, f flags) error {
 	}
 	a.progressf("starting %s...\n", result.PipeRef.String())
 	a.progressf("Ctrl-C to stop\n")
-	return runPipeForeground(ctx, state, result.PipeRef.String(), a.newPipeAcquirer(ctx, state))
+	return a.runPipeForeground(ctx, state, result.PipeRef.String(), a.newPipeAcquirer(ctx, state))
 }
 
 func (a App) serviceCreate(ctx context.Context, state *store.Store, f flags) error {
@@ -777,7 +790,7 @@ func (a App) pipeCreate(ctx context.Context, state *store.Store, f flags) error 
 				return err
 			}
 		} else if errors.Is(scopeErr, domain.ErrNotFound) {
-			h, _, err := appRuntime.OpenOverlayHost(ctx, state, fmt.Sprintf("publish-%d", os.Getpid()))
+			h, _, err := a.Network.OpenOverlayHost(ctx, state, fmt.Sprintf("publish-%d", os.Getpid()))
 			if err != nil {
 				return err
 			}
@@ -1120,7 +1133,7 @@ func (a App) revoke(ctx context.Context, state *store.Store, f flags) error {
 		epoch = current + 1
 	}
 	if _, membershipErr := state.Membership(ctx, scope); membershipErr == nil && typeName == "share.invite" {
-		h, _, hostErr := appRuntime.OpenOverlayHost(ctx, state, fmt.Sprintf("revoke-%d", os.Getpid()))
+		h, _, hostErr := a.Network.OpenOverlayHost(ctx, state, fmt.Sprintf("revoke-%d", os.Getpid()))
 		if hostErr != nil {
 			return hostErr
 		}
@@ -1181,11 +1194,11 @@ func cleanupExitedChild(ctx context.Context, state *store.Store, ref string, pid
 // runPipeForeground runs a Pipe in this process. exactAccess is the injected
 // neutral L2 access acquirer (openauth contract) composed by the process
 // composition root; scoped / non-exact runs never invoke it.
-func runPipeForeground(ctx context.Context, state *store.Store, ref string, exactAccess openauth.AccessAcquirer) error {
+func (a App) runPipeForeground(ctx context.Context, state *store.Store, ref string, exactAccess openauth.AccessAcquirer) error {
 	if err := reserveForeground(ctx, state, ref, "pipe"); err != nil {
 		return err
 	}
-	err := appRuntime.RunPipe(ctx, state, ref, exactAccess)
+	err := a.Network.RunPipe(ctx, state, ref, exactAccess)
 	cleanupStarting(ctx, state, ref)
 	return err
 }

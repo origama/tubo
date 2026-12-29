@@ -11,6 +11,16 @@ import (
 	"time"
 )
 
+func TestDetachedChildCannotDropRequiredBootstrapSource(t *testing.T) {
+	t.Setenv("TUBO_RUN_SOURCE", "detached")
+	t.Setenv("TUBO_RUN_REQUIRE_BOOTSTRAP_SOURCE", "1")
+	// Refuse before claiming any run or opening a network host.
+	err := (App{}).runPipeInternal(t.Context(), nil, flags{args: []string{"pipe/test"}})
+	if err == nil || !strings.Contains(err.Error(), "required bootstrap source missing") {
+		t.Fatalf("child with missing source: %v", err)
+	}
+}
+
 func TestDoctorBootstrapBoundariesWithoutState(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "absent")
 	t.Setenv("TUBO_HOME", home)

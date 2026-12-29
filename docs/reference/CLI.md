@@ -391,6 +391,8 @@ Neither a connected peer nor an open Session proves an HTTP response.
 
 `doctor` checks the signed bootstrap when no overlay is configured. `doctor --bootstrap-only --json` explicitly checks the embedded public trust material regardless of local configuration. It performs no network or target probes. `checks[0].expires_at` is a UTC RFC3339 timestamp only when verification succeeds. A valid bundle with 60 days or less left reports `warning` with the deadline. Invalid, expired and not-yet-valid bundles report `warning` without `expires_at`. As with other doctor checks, inspect the result rather than the command exit code. Do not disable time or signature checks to restore connectivity.
 
+The separate [bootstrap integration test executable](../testing/BOOTSTRAP_ROTATION.md#cli-integration) uses the same command against authenticated local update metadata. It reports the earlier of metadata and bundle expiry, with a refresh warning at 24 hours or less. `cmd/tubo` still checks embedded trust only; no CLI flag selects an alternate root or endpoint.
+
 Errors carry stable classes, lower layers first:
 
 ```text

@@ -122,9 +122,13 @@ func newPeer(t *testing.T) string {
 }
 
 func (k *keySet) issue(t *testing.T, id string, end time.Time) []byte {
+	return k.issueAt(t, id, "/ip4/127.0.0.1/tcp/4001", end)
+}
+
+func (k *keySet) issueAt(t *testing.T, id, addr string, end time.Time) []byte {
 	data, err := bundle.Sign(&bundle.Bundle{
 		Version: 1, Kind: bundle.KindBootstrap, RootKeyID: k.pin(), PeerID: id,
-		Addresses: []string{"/ip4/127.0.0.1/tcp/4001/p2p/" + id},
+		Addresses: []string{addr + "/p2p/" + id},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: end,
 	}, k.bootstrap)
 	if err != nil {
