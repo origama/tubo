@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Tubo · Browser lab</title>
+  <style>
+    * { box-sizing:border-box }
+    [hidden] { display:none !important }
+    body { margin:0; overflow:hidden; background:#0d1921; color:#eef6fb; font:14px system-ui }
+    #app { position:fixed; inset:0; width:100%; height:100%; border:0; background:white }
+    #bar { position:fixed; z-index:1; top:0; left:50%; transform:translateX(-50%); width:max-content; max-width:100%; pointer-events:none }
+    #panel { display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:8px 14px; padding:8px 12px; background:#10242e; border-radius:0 0 15px 15px; box-shadow:0 3px 14px #00171f33; pointer-events:auto; transition:transform .15s ease-out }
+    #bar.collapsed #panel { transform:translateY(-100%); box-shadow:none; pointer-events:none; visibility:hidden; transition:transform .15s ease-in, visibility 0s .15s }
+    #handle { position:absolute; top:0; left:50%; transform:translateX(-50%); width:100px; height:3px; padding:0; background:#33cea0; border-radius:0 0 3px 3px; box-shadow:inset 0 -1px #086b55; pointer-events:auto }
+    #handle:focus-visible { outline:3px solid #147aaf; outline-offset:2px }
+    @media (pointer:coarse) { #handle:after { content:''; position:absolute; inset:0 0 -21px } }
+    @media (prefers-reduced-motion:reduce) { #panel,#bar.collapsed #panel { transition:none } }
+    button,summary { cursor:pointer; font:inherit }
+    button { padding:6px 10px; border:0; border-radius:8px; color:#77ebbc; background:#203e47; font-weight:600 }
+    button:disabled { opacity:.45; cursor:wait }
+    button:focus-visible,summary:focus-visible { outline:2px solid white; outline-offset:2px }
+    #connect { color:#0d1921; background:#77ebbc }
+    #hide { background:transparent; padding:4px 6px; font-size:18px }
+    #status { margin:0; font-size:13px; color:#d2e3eb }
+    body[data-result]:not([data-result=success]) #status { color:#ffa79e }
+    summary { list-style:none; font:bold 20px monospace; color:#77ebbc }
+    summary::after { content:' ▾'; font-size:12px }
+    details[open] summary::after { content:' ▴' }
+    #info { position:absolute; top:100%; left:50%; transform:translateX(-50%); background:#10242e; padding:10px 16px 16px; border-radius:0 0 14px 14px; width:min(295px,100vw); box-shadow:0 6px 10px #00171f22 }
+    ul { padding:0; margin:0; list-style:none; color:#91a9b6; line-height:1.7 }
+    li::before { content:'○'; margin-right:8px }
+    li.ok { color:#eef6fb }
+    li.ok::before { content:'✓'; color:#77ebbc }
+    #stats { border-top:1px solid #39525b; margin-top:10px; padding-top:10px; display:flex; flex-wrap:wrap; gap:6px 14px; font-size:13px; color:#b3c6d0 }
+    b { color:#77ebbc }
+  </style>
+  <script defer src="/wasm_exec.js"></script>
+  <script type="module" src="/client.js"></script>
+</head>
+<body>
+  <header id="bar" aria-label="Tubo">
+    <button id="handle" hidden aria-label="Mostra barra Tubo" aria-controls="panel"></button>
+    <div id="panel">
+      <details id="details">
+        <summary aria-label="Dettagli connessione Tubo">tubo</summary>
+        <div id="info">
+          <ul><li id="verified">Invito verificato</li><li id="relay">WSS</li><li id="circuit">Circuito Noise</li><li id="leased">Access Lease</li><li id="worker">Service Worker</li><li id="opened">OpenOK</li></ul>
+          <div hidden id="stats"><span>Stream HTTP <b id="opens">0</b></span><span>Rinnovi <b id="renewals">0</b></span><span>Lease <b id="ttl">–</b> · rinnovo su richiesta</span></div>
+        </div>
+      </details>
+      <p id="status" aria-live="polite">Preparazione client…</p>
+      <button id="connect" disabled>Apri la pagina →</button>
+      <button id="home" hidden>↻ Panoramica</button>
+      <button id="hide" hidden aria-label="Nascondi barra Tubo">⌃</button>
+    </div>
+  </header>
+  <iframe id="bridge" hidden title="Ponte browser" sandbox="allow-scripts allow-same-origin"></iframe>
+  <iframe id="app" hidden title="Applicazione privata" sandbox="allow-scripts allow-same-origin allow-forms" referrerpolicy="no-referrer"></iframe>
+</body>
+</html>

@@ -1,0 +1,5 @@
+<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Stazione privata</title><link rel="stylesheet" href="/style.css"><script defer src="/dashboard.js"></script></head>
+<body><header><strong>Stazione privata</strong><nav><a aria-current="page" href="/">Panoramica</a><a href="/gallery.html">Galleria</a><a href="/report/">Report</a></nav></header>
+<main><section class="hero"><div><small>SERVIZIO HTTP · LOOPBACK</small><h1>Ciao da <span id="host">…</span>!</h1><code id="stamp"></code></div><img src="/coast.svg" alt="Tramonto sulla costa"></section>
+<section class="cards"><div>Ora UTC <b id="time">–</b></div><div>Richieste al server <b id="count">–</b></div><div>API in parallelo <b id="samples">–</b></div><button id="refresh">Aggiorna</button></section>
+<form><label for="note">Messaggio al server</label><div><input required id="note" placeholder="Scrivi qualcosa…" maxlength="100"><button>Invia</button></div><output id="last" aria-live="polite"></output></form></main></body></html>
