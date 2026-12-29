@@ -246,8 +246,10 @@ func (s *tunnelServer) authorizeOpenOnly(ctx context.Context, clientPublic, chal
 }
 
 func (s *tunnelServer) openError(stream core.Stream, code, message string) error {
-	_ = wire.WriteFrame(stream, wire.OpenResult{OK: false, ErrorCode: code, Message: message, RetryClass: "terminal"})
-	return errors.New(code + ": " + message)
+	// A written rejection completes the exchange, not an authorized open.
+	// Let handle close normally: resetting can discard the queued denial.
+	// A failed write still propagates to handle for a stream reset.
+	return wire.WriteFrame(stream, wire.OpenResult{OK: false, ErrorCode: code, Message: message, RetryClass: "terminal"})
 }
 
 // authorizationMessage maps any concrete authorizer error to the single safe

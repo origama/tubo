@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- Preserve terminal Pipe-open denials on the wire instead of immediately resetting the stream. This prevents a revoked open from appearing as a generic stream reset when the denial was successfully written.
+
 - CLI release checks now enumerate every public command, exercise a scoped authority and viewer locally, and inspect live HTTP sessions, logs and metrics. Supervision tests simulate launchd; real reboot/relogin remains unverified.
 - Fixed standalone `rm --stale`, missing-resource guidance and misleading revocation success. Pipe revocation requires a local publication; unsupported individual session termination is explicitly rejected. Foreground relay/authority reject the previously ignored `--json` flag.
 - New endpoint inputs require explicit ports and reject URL paths or credentials that cannot limit a raw byte tunnel. Private overlay checks reject malformed config and unsafe keys; swarm key generation never overwrites existing files. Added `scope join --token-stdin` and protected existing Scope trust from replacement.
