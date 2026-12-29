@@ -1,0 +1,23 @@
+{
+  "name": "tubo-web-poc",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bash build.sh",
+    "test": "npm run build && node check.mjs",
+    "demo": "npm run build && node check.mjs --demo",
+    "test:oripi": "bash build.sh --oripi && node check.mjs --oripi",
+    "demo:oripi": "bash build.sh --oripi && node check.mjs --oripi --demo"
+  },
+  "dependencies": {
+    "@libp2p/circuit-relay-v2": "4.2.22",
+    "@libp2p/identify": "4.1.23",
+    "@libp2p/noise": "17.0.16",
+    "@libp2p/websockets": "10.1.31",
+    "@libp2p/yamux": "8.0.16",
+    "@multiformats/multiaddr": "13.0.3",
+    "esbuild": "0.28.2",
+    "libp2p": "3.6.2",
+    "playwright": "1.66.1"
+  }
+}

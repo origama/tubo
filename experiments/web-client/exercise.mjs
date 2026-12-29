@@ -1,0 +1,152 @@
+import assert from 'node:assert/strict'
+import { setTimeout as sleep } from 'node:timers/promises'
+
+export async function exercise({page,sockets,stamp,server,remote,metrics,lab}) {
+  const app=page.frameLocator('#app')
+  const out=remote?'oripi':'local'
+  const text=id=>app.locator('#'+id).innerText()
+  const frame=()=>page.frames().find(f=>f.url().startsWith(server.appOrigin+'/') && !f.url().includes('/_lab/'))
+  const ready=async()=>{
+    await app.getByText('3 / 3',{exact:true}).waitFor({timeout:12000})
+    assert.equal(await text('stamp'),stamp)
+    assert.equal(await text('host'),remote?'oripi':'loopback')
+    assert.equal(await app.locator('img').evaluate(img=>img.naturalWidth>0),true)
+    assert.equal(await app.locator('.hero').evaluate(el=>getComputedStyle(el).display),'flex')
+    assert.ok(await frame().evaluate(()=>Boolean(navigator.serviceWorker.controller)))
+  }
+  await ready()
+  const cdp=await page.context().newCDPSession(page)
+  const {windowId}=await cdp.send('Browser.getWindowForTarget')
+  const size=()=>page.evaluate(()=>({width:innerWidth,height:innerHeight}))
+  for (const bounds of [{width:670,height:530},{width:1024,height:840}]) {
+    const previous=await size()
+    await cdp.send('Browser.setWindowBounds',{windowId,bounds})
+    await page.waitForFunction(old=>innerWidth!==old.width && innerHeight!==old.height,previous,{timeout:3000})
+    const current=await size()
+    assert.deepEqual(await page.locator('#app').boundingBox(),{x:0,y:0,...current})
+    await frame().waitForFunction(({width,height})=>innerWidth===width && innerHeight===height,current,{timeout:3000})
+  }
+  await cdp.detach()
+  console.log('PASS · native Chromium window resize → matching iframe viewport')
+  const {width,height}=await size()
+  const bar=page.locator('#panel'), handle=page.locator('#handle')
+  const reveal=async()=>{
+    await page.mouse.move(width/2,1)
+    await bar.waitFor({state:'visible',timeout:2000})
+    await page.waitForFunction(()=>document.querySelector('#panel').getBoundingClientRect().top===0)
+  }
+  const checkHidden=async()=>{
+    await bar.waitFor({state:'hidden',timeout:2000})
+    const line=await handle.boundingBox()
+    assert.equal(line.height,3);assert.equal(line.y,0);assert.equal(line.x+line.width/2,width/2)
+    assert.deepEqual(await page.locator('#app').boundingBox(),{x:0,y:0,width,height})
+  }
+  await page.mouse.move(10,height/2)
+  await checkHidden()
+  await reveal()
+  await page.locator('summary').click()
+  await page.locator('#stats').waitFor({state:'visible'})
+  await page.screenshot({path:`${out}-bar.png`,fullPage:true})
+  await page.mouse.move(10,height/2)
+  await checkHidden()
+  await handle.focus()
+  await page.keyboard.press('Enter')
+  await bar.waitFor({state:'visible'})
+  await page.keyboard.press('Escape')
+  await checkHidden()
+  await handle.evaluate(el=>el.blur())
+  console.log('PASS · 3px auto-hide · hover + keyboard · full viewport iframe')
+  assert.equal(metrics.peak,3)
+  assert.ok(await frame().evaluate(()=>{
+    try { void parent.tuboAccept; return false } catch(e){ return e.name==='SecurityError' }
+  }))
+  console.log('PASS · external CSS + JS + SVG · cross-origin isolation · three overlapping GETs')
+  const note='Ciao da Chromium · città & sole ☀'
+  await app.locator('#note').fill(note)
+  await app.getByRole('button',{name:'Invia'}).click()
+  await app.getByText('Salvato: '+note,{exact:true}).waitFor()
+  await app.getByRole('link',{name:'Galleria'}).click()
+  await app.getByRole('heading',{name:'Galleria'}).waitFor()
+  assert.equal(frame().url(),server.appOrigin+'/gallery.html')
+  await frame().waitForFunction(()=>document.images.length===3 && [...document.images].every(i=>i.naturalWidth>0))
+  await page.screenshot({path:`${out}-gallery.png`,fullPage:true})
+  await app.getByRole('link',{name:'Panoramica'}).click()
+  await ready()
+  assert.equal(await text('last'),'Sul server: '+note)
+  assert.equal(metrics.requests.filter(r=>r==='POST /api/messages').length,1)
+  console.log('PASS · POST JSON + Unicode · gallery navigation · state round trip')
+
+  await app.getByRole('link',{name:'Report'}).click()
+  const test=app.getByText('Dashboard privata',{exact:true}).first()
+  await test.waitFor({timeout:22000}).catch(async err=>{
+    console.error('Report stage:',await page.locator('body').getAttribute('data-result'))
+    throw err
+  })
+  await test.click()
+  await frame().waitForFunction(()=>location.hash.includes('testId='),null,{timeout:5000})
+  await app.getByText('Test Steps',{exact:true}).first().waitFor({timeout:5000})
+  await page.screenshot({path:`${out}-report.png`,fullPage:true})
+  for(const path of ['report.js','report.css']) assert.ok(metrics.requests.includes('GET /report/'+path))
+  console.log('PASS · unmodified Playwright report viewer · test detail navigation')
+  await reveal()
+  await page.locator('#home').click()
+  await ready()
+
+  async function expire(){
+    const deadline=Number(await page.locator('body').getAttribute('data-expires'))
+    assert.ok(deadline>0 && deadline<Date.now()+18000)
+    await sleep(Math.max(0,deadline-Date.now()+250))
+  }
+  const renewals=async()=>Number(await page.locator('#renewals').textContent())
+  for(let i=1;i<=2;i++) {
+    const before=await renewals()
+    await expire()
+    if(i===1) {
+      await Promise.all([frame().waitForNavigation(),frame().evaluate(()=>location.reload())])
+      await ready()
+    } else {
+      const old=await text('count')
+      await app.getByRole('button',{name:'Aggiorna'}).click()
+      await frame().waitForFunction(n=>Number(document.querySelector('#count').textContent)>n,Number(old))
+    }
+    assert.equal(await renewals(),before+1)
+    assert.equal(await text('last'),'Sul server: '+note)
+    assert.equal(await text('stamp'),stamp)
+    console.log(`PASS · real expiry ${i} → one renewal → ${i===1?'iframe reload':'parallel refresh'}`)
+  }
+  await page.screenshot({path:`${out}.png`,fullPage:true})
+  assert.equal(sockets.length,1)
+  assert.deepEqual(server.misses,[])
+  let count=Number(await page.locator('#opens').textContent())
+  assert.equal(metrics.dials,count)
+  await page.reload()
+  await page.waitForFunction(()=>document.body.dataset.result)
+  assert.equal(await page.locator('body').getAttribute('data-result'),'success')
+  assert.equal(await renewals(),1)
+  assert.equal(sockets.length,2)
+  await ready()
+  await checkHidden()
+  assert.equal(await text('last'),'Sul server: '+note)
+  assert.equal(metrics.requests.filter(r=>r==='POST /api/messages').length,1)
+  assert.ok(await page.evaluate(()=>location.hash==='' && history.state.keys.privateKey.extractable===false && Object.keys(history.state).sort().join(',')==='binding,keys'))
+  count+=Number(await page.locator('#opens').textContent())
+  assert.equal(metrics.dials,count)
+  console.log('PASS · full tab reload → new circuit + fresh lease · no POST replay')
+  assert.equal(metrics.requests.length,count)
+  const missing=await frame().evaluate(async()=> (await fetch('/missing')).status)
+  assert.equal(missing,404)
+  lab.stdin.write('revoke\n')
+  for (let i=0;i<100&&!metrics.revoked;i++) await sleep(50)
+  assert.equal(metrics.revoked,true)
+  await expire()
+  assert.equal(await frame().evaluate(async()=> (await fetch('/api/status')).status),502)
+  assert.equal(await page.locator('body').getAttribute('data-result'),'renewal')
+  assert.equal(metrics.dials,count+1)
+  assert.deepEqual(server.misses,[])
+  await page.reload()
+  await page.waitForFunction(()=>document.body.dataset.result)
+  assert.equal(await page.locator('body').getAttribute('data-result'),'renewal')
+  assert.equal(metrics.dials,count+1)
+  console.log('PASS · remote 404 · revocation prevents renewal and target dial also after reload')
+  return count+1
+}
