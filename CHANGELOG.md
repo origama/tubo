@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- Pipe startup reservations track the live owner. Concurrent cleanup cannot remove a replacement run by ref alone. Failed detached children no longer consume the full readiness timeout; `start` requires a canonical `pipe/<name>` ref.
+- Concurrent first opens of the same `TUBO_HOME` now retry transient SQLite contention while enabling WAL, before starting migrations. Persistent locks still fail startup. No schema change.
 - Local Pipe views report the last observed stream path for this run, not the bootstrap route. Historical `relayed` values are unreliable. `top` distinguishes unavailable network samples from zero peers; a live degraded run is no longer replaced on start.
 - `connect --local 127.0.0.1:0 -d` reports the allocated address. `inspect` distinguishes the bound listener from its persisted definition.
 

@@ -231,12 +231,15 @@ fi
 echo "OK: tampered invite rejected"
 
 # ============================================================
-# 8. Cleanup
+# 8. Shared-home lifecycle and cleanup
 # ============================================================
-echo "--- Step 8: Cleanup"
+echo "--- Step 8: Concurrent lifecycle"
+python3 "$ROOT/tests/integration/concurrent-lifecycle.py" "$WORK" "$HTTP_PORT"
+stop_pipe "$HOST_B" pipe/east
+stop_pipe "$HOST_A" pipe/extra
 stop_pipe "$HOST_B" pipe/west
 stop_pipe "$HOST_A" pipe/origin
-echo "OK: both Pipes stopped"
+echo "OK: all four Pipes stopped"
 
 echo ""
 echo "[integration] Journey A private-http PASS"

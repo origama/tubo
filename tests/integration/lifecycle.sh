@@ -41,21 +41,37 @@ stop_pipe() {
   wait_stopped "$2"
 }
 
+# A launcher can outlive an interrupted test driver. During handoff the CLI
+# refuses to signal a starting owner. Retry only fixture refs, never PIDs, and
+# stop retrying a ref once the CLI has accepted its interrupt.
+stop_failed_fixture() {
+  local i home ref left pending='host-b:east host-b:west host-a:extra host-a:origin' next pair
+  for ((i=0; i<30; i++)); do
+    left="$(remaining_processes)" || return 1
+    [[ -n "$left" && -n "$pending" ]] || return 0
+    next=''
+    for pair in $pending; do
+      home="$WORK/${pair%:*}"
+      ref="pipe/${pair#*:}"
+      [[ -d "$home" ]] || continue
+      if ! env TUBO_HOME="$home" "$T" stop "$ref" --json >/dev/null 2>&1; then
+        next="$next $pair"
+      fi
+    done
+    pending="$next"
+    sleep 0.1
+  done
+}
+
 cleanup() {
   local status=$? pid
   trap - EXIT
   trap '' INT TERM
-  # Also cover early failures before the caller parsed attach/connect output.
-  if [[ "$status" != 0 && -x "$T" ]]; then
-    if [[ -d "$WORK/host-b" ]]; then
-      env TUBO_HOME="$WORK/host-b" "$T" stop pipe/west --json >/dev/null 2>&1 || true
-    fi
-    if [[ -d "$WORK/host-a" ]]; then
-      env TUBO_HOME="$WORK/host-a" "$T" stop pipe/origin --json >/dev/null 2>&1 || true
-    fi
-  fi
   # Only direct shell jobs (foreground-mode relay and HTTP fixture).
   for pid in $(jobs -pr); do kill -TERM "$pid" 2>/dev/null || true; done
+  if [[ "$status" != 0 && -x "$T" ]]; then
+    stop_failed_fixture || status=1
+  fi
   if wait_stopped; then
     wait || true
     rm -rf "$WORK" || status=1

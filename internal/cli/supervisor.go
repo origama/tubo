@@ -199,7 +199,7 @@ func (a App) superviseInstall(ctx context.Context, state *store.Store, f flags) 
 		if live {
 			return fmt.Errorf("conflict: %s is already running; stop it before supervisor install", ref)
 		}
-		if err := state.DeleteRun(ctx, ref.String()); err != nil {
+		if err := state.DeleteRun(ctx, existing); err != nil {
 			return err
 		}
 	} else if !errors.Is(err, domain.ErrNotFound) {
@@ -332,7 +332,7 @@ func (a App) superviseUninstall(ctx context.Context, state *store.Store, f flags
 		if err := waitForRunExit(ctx, run); err != nil {
 			return err
 		}
-		if err := state.DeleteRun(ctx, ref.String()); err != nil {
+		if err := state.DeleteRun(ctx, run); err != nil {
 			return err
 		}
 	} else if !errors.Is(err, domain.ErrNotFound) {

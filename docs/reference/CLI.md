@@ -194,7 +194,7 @@ restart, and after the owner runtime restarts. The original `connect
 --token <invite>` form remains supported as one-shot bootstrap + local Pipe
 creation and exercises the same accepted-binding foundation.
 
-On the recipient, `ready` reports local listener readiness; verify traffic with an application request. New connections may reuse a valid lease or renew it automatically. An already-open Session ends at its lease's expiry (at most 10 minutes from issuance); this is not continuous renewal of a live stream. `stop` does not revoke the accepted relationship. After `tubo stop pipe/west` completes, `tubo start pipe/west -d` reconnects without another invite.
+On the recipient, `ready` reports local listener readiness; verify traffic with an application request. New connections may reuse a valid lease or renew it automatically. An already-open Session ends at its lease's expiry (at most 10 minutes from issuance); this is not continuous renewal of a live stream. `stop` does not revoke the accepted relationship. `tubo stop pipe/west` reports `stopping`, not completion. Wait for exit before `tubo start pipe/west -d`, or use `tubo restart pipe/west` to stop, wait and start without another invite.
 
 `connect` accepts an optional friendly `--name`; without it the local Pipe
 uses the canonical deterministic name derived from the remote Pipe ID
@@ -247,7 +247,7 @@ Two distinct concepts are never conflated:
 * Service: always `defined` (a Service has no runtime).
 * Pipe: `defined` (never started), `starting`, `ready`, `degraded`,
   `stopped`, `stale` (the process is gone, its fingerprint differs, or a
-  PID-less startup reservation timed out), `unknown` (status or identity
+  legacy PID-less startup reservation timed out), `unknown` (status or identity
   could not be verified).
 
 **Remote availability** — verified network records:
@@ -263,6 +263,8 @@ commands preserve an unverified run rather than replacing or signaling it;
 check local process permissions and, on Linux, `/proc` availability. A live
 `degraded` process still owns its run: another start refuses to replace it. Check
 `tubo logs pipe/<name>` before deciding whether to restart.
+
+Use the exact `pipe/<name>` ref for `start`, not a Pipe ID. During `starting`, the PID can still be the launcher. A conflicting start or stop does not replace or signal that owner. After a crash, retry `start` to reclaim a verified stale run. If a detached child exits before readiness (for example, a listener port is occupied), the command fails without waiting out the readiness timeout. Check the Pipe log, free the port and start the saved definition; do not replay a redeemed invite.
 
 ## View commands
 

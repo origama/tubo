@@ -113,6 +113,9 @@ func TestOpenMigratesSchema5FreshnessToAuthorityProvenance(t *testing.T) {
 	if err != nil || run.Source != "foreground" {
 		t.Fatalf("migrated run: %#v %v", run, err)
 	}
+	if err := state.DeleteRun(t.Context(), run); err != nil {
+		t.Fatalf("delete legacy stopped run with noncanonical time: %v", err)
+	}
 	freshness, err := state.ScopeFreshness(context.Background(), "solar/default")
 	if err != nil || freshness.Complete || freshness.SnapshotGeneration != 0 || freshness.SnapshotHighWater != 0 || freshness.SnapshotDigest != "" {
 		t.Fatalf("migrated freshness: %#v %v", freshness, err)
@@ -894,6 +897,41 @@ func TestExpiredRecordsArePruned(t *testing.T) {
 	}
 }
 
+func TestRunCleanupCannotDeleteReplacement(t *testing.T) {
+	t.Setenv("TUBO_HOME", t.TempDir())
+	ctx := t.Context()
+	state, err := Open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer state.Close()
+	const ref = "pipe/demo"
+	if err := state.ReserveRun(ctx, ref, "pipe"); err != nil {
+		t.Fatal(err)
+	}
+	first, err := state.Run(ctx, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two starters saw the same dead row. The first deleted it and reserved
+	// again, even reusing the PID. The second must not delete its successor.
+	if err := state.DeleteRun(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	next := first
+	next.StartedAt = first.StartedAt.Add(time.Second)
+	if err := state.PutRun(ctx, next); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.DeleteRun(ctx, first); err == nil {
+		t.Fatal("stale cleanup succeeded")
+	}
+	got, err := state.Run(ctx, ref)
+	if err != nil || !got.StartedAt.Equal(next.StartedAt) {
+		t.Fatalf("replacement lost: %v", err)
+	}
+}
+
 func TestRunReservationAndProcessIdentity(t *testing.T) {
 	t.Setenv("TUBO_HOME", t.TempDir())
 	ctx := context.Background()
@@ -1005,7 +1043,11 @@ func TestRuntimeTelemetryAndRunCascade(t *testing.T) {
 	if err != nil || len(observed) != 1 || observed[0].PeerID != "12D3KooWPeer" {
 		t.Fatalf("peers: %#v %v", observed, err)
 	}
-	if err := state.DeleteRun(ctx, run.PrimaryRef); err != nil {
+	run, err = state.Run(ctx, run.PrimaryRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := state.DeleteRun(ctx, run); err != nil {
 		t.Fatal(err)
 	}
 	observed, err = state.RuntimePeers(ctx)
