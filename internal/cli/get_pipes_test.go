@@ -132,9 +132,9 @@ func TestGetPipesFreshAndCachedOnlySkipNetworkOperation(t *testing.T) {
 
 func TestGetPipesRefreshModesAndFailureFallback(t *testing.T) {
 	state, ctx := openPipeViewState(t)
-	putPipeViewMembership(t, ctx, state, "solar/default")
 	putPipeViewMembership(t, ctx, state, "mars/default")
 	markPipeViewFresh(t, ctx, state, "solar/default")
+	// The verified record fixture pins the solar membership's authority.
 	pipeID := putVerifiedPipeViewRecord(t, ctx, state, "solar/default")
 
 	var out, errOut bytes.Buffer

@@ -119,8 +119,35 @@ if ! probe; then echo "FAIL: first hop through --remote failed" >&2; exit 1; fi
 echo "OK: connect --remote traffic verified (initial access)"
 
 echo "=== 5. lease expiry: reopen with accelerated TTL, no invite, renewal ==="
-sleep 4   # cross the $LEASE_TTL boundary; the live session is fenced at expiry
+sleep 4   # cross the initial lease boundary before opening a fresh stream
 BEFORE="$(grep -c 'exact lease renewed' "$HOST_B/logs/"*.log 2>/dev/null || true)"
+# Use the fixture's HTTP upgrade echo endpoint. No automatic redial: check
+# that one established byte stream really closes at the short lease fence.
+python3 -I - "$CLIENT_PORT" <<'PY'
+import socket, sys, time
+with socket.create_connection(('127.0.0.1', int(sys.argv[1])), timeout=10) as stream:
+    stream.sendall(b'GET /ws HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n')
+    header = b''
+    while b'\r\n\r\n' not in header:
+        part = stream.recv(1024)
+        assert part and len(header) < 8192, 'missing upgrade response'
+        header += part
+    assert header.startswith(b'HTTP/1.1 101 ')
+    start = time.monotonic()
+    stream.sendall(b'!')
+    assert stream.recv(1) == b'!', 'no echo through active session'
+    stream.settimeout(5)
+    try:
+        assert stream.recv(1) == b'', 'unexpected data while waiting for lease expiry'
+    except ConnectionResetError:
+        pass
+    elapsed = time.monotonic() - start
+    assert 1 < elapsed < 5, f'unexpected lifetime of 3s lease stream: {elapsed:.2f}s'
+    print(f'OK: established echo stream closed after {elapsed:.2f}s without redial')
+PY
+STREAM_RENEWALS="$(grep -c 'exact lease renewed' "$HOST_B/logs/"*.log 2>/dev/null || true)"
+if [[ "$STREAM_RENEWALS" -le "$BEFORE" ]]; then echo 'FAIL: stream did not renew access' >&2; exit 1; fi
+BEFORE="$STREAM_RENEWALS"
 renewed=false
 for _ in $(seq 1 30); do
   if probe; then

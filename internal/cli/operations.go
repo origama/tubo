@@ -64,6 +64,9 @@ func (a App) scopeUse(ctx context.Context, state *store.Store, f flags) error {
 		return err
 	}
 	if err := state.UseScope(ctx, f.args[0]); err != nil {
+		if os.IsNotExist(err) {
+			return errors.New("invalid_input: scope use requires a configured overlay; see 'tubo join overlay --help'")
+		}
 		return err
 	}
 	return a.emit(f.bools["json"], map[string]any{"ref": "scope/" + f.args[0], "status": "current"}, "scope/"+f.args[0]+" current")
@@ -191,8 +194,11 @@ func (a App) inspect(ctx context.Context, state *store.Store, f flags) error {
 	}
 	run, runErr := state.Run(ctx, raw)
 	if strings.HasPrefix(raw, "relay/") || strings.HasPrefix(raw, "authority/") {
-		if runErr != nil {
+		if errors.Is(runErr, domain.ErrNotFound) {
 			return withTry(fmt.Errorf("not_found: %s has no live runtime", raw), "check 'tubo ps' and the resource's config")
+		}
+		if runErr != nil {
+			return runErr
 		}
 		run.Status = localPipeStatus(run, nil)
 		if f.bools["json"] {
@@ -202,13 +208,19 @@ func (a App) inspect(ctx context.Context, state *store.Store, f flags) error {
 	}
 	identifier := strings.TrimPrefix(raw, "pipe/")
 	spec, _, _, localErr := state.Pipe(ctx, raw)
-	if localErr != nil {
+	if errors.Is(localErr, domain.ErrNotFound) && identifier != raw {
 		spec, _, _, localErr = state.Pipe(ctx, identifier)
 	}
 	if localErr == nil {
 		return a.inspectPipe(ctx, state, f, spec)
 	}
+	if !errors.Is(localErr, domain.ErrNotFound) {
+		return localErr
+	}
 	stored, err := state.Record(ctx, identifier)
+	if errors.Is(err, domain.ErrNotFound) {
+		return withTry(fmt.Errorf("not_found: no Pipe matching %s", raw), "check refs and IDs: tubo get pipes --wide")
+	}
 	if err != nil {
 		return err
 	}
@@ -334,7 +346,7 @@ func (a App) inspectLocal(ctx context.Context, state *store.Store, raw string, j
 	case strings.HasPrefix(raw, "overlay/"):
 		value, err := state.Config()
 		if err != nil {
-			return err
+			return overlayConfigError(err)
 		}
 		if raw != "overlay/"+value.CurrentContext {
 			return fmt.Errorf("%w: %s", domain.ErrNotFound, raw)
@@ -395,13 +407,17 @@ func maskedConfig(value store.ConfigView) map[string]any {
 	return map[string]any{"version": value.Version, "current_context": value.CurrentContext, "current_scope": value.CurrentScope, "relays": value.Relays, "swarm_key_file": key, "force_reachability": value.ForceReachability}
 }
 
+func overlayConfigError(err error) error {
+	if os.IsNotExist(err) {
+		return errors.New("invalid_input: config: no overlay configured; public sharing uses the default bootstrap. For a private overlay, run 'tubo join overlay --relay <multiaddr> --swarm-key <file>'")
+	}
+	return fmt.Errorf("invalid_input: config: %w", err)
+}
+
 func (a App) configValidate(ctx context.Context, state *store.Store, f flags) error {
 	value, err := state.ValidateConfig()
 	if err != nil {
-		if os.IsNotExist(err) {
-			return errors.New("invalid_input: config: no overlay configured; run 'tubo join overlay --relay <multiaddr> --swarm-key <file>'")
-		}
-		return fmt.Errorf("invalid_input: config: %w", err)
+		return overlayConfigError(err)
 	}
 	return a.emit(f.bools["json"], map[string]any{"status": "valid", "config": maskedConfig(value)}, "config valid")
 }
@@ -409,7 +425,7 @@ func (a App) configValidate(ctx context.Context, state *store.Store, f flags) er
 func (a App) configPrint(ctx context.Context, state *store.Store, f flags) error {
 	value, err := state.Config()
 	if err != nil {
-		return err
+		return overlayConfigError(err)
 	}
 	masked := maskedConfig(value)
 	if f.bools["json"] {
@@ -604,7 +620,11 @@ func (a App) logs(ctx context.Context, state *store.Store, f flags) error {
 	lines, err := readTail(path, tail)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return withTry(fmt.Errorf("not_found: no log for %s yet", f.args[0]), "start it first: tubo start "+f.args[0])
+			hint := "foreground runtimes log to their terminal; check 'tubo ps'"
+			if strings.HasPrefix(f.args[0], "pipe/") {
+				hint = "detached Pipes write log files; check 'tubo ps' before starting with -d"
+			}
+			return withTry(fmt.Errorf("not_found: no log for %s yet", f.args[0]), hint)
 		}
 		return fmt.Errorf("invalid_input: cannot read log for %s: %v", f.args[0], err)
 	}
@@ -820,15 +840,18 @@ func staleRuns(ctx context.Context, state *store.Store) ([]string, error) {
 }
 
 func (a App) remove(ctx context.Context, state *store.Store, f flags) error {
-	if len(f.args) == 0 {
-		return errors.New("invalid_input: rm requires a resource ref or --stale; see 'tubo rm --help'")
-	}
 	if f.bools["stale"] {
+		if len(f.args) != 0 || f.bools["force"] {
+			return errors.New("invalid_input: rm --stale cannot be combined with a resource ref or --force")
+		}
 		refs, err := staleRuns(ctx, state)
 		if err != nil {
 			return err
 		}
 		return a.emit(f.bools["json"], map[string]any{"removed": refs, "count": len(refs)}, fmt.Sprintf("removed %d stale runs", len(refs)))
+	}
+	if len(f.args) == 0 {
+		return errors.New("invalid_input: rm requires a resource ref or --stale; see 'tubo rm --help'")
 	}
 	ref, err := domain.ParseRef(f.args[0])
 	if err != nil {
@@ -882,8 +905,15 @@ func (a App) stop(ctx context.Context, state *store.Store, f flags) error {
 		return err
 	}
 	run, err := state.Run(ctx, ref)
+	if errors.Is(err, domain.ErrNotFound) {
+		hint := "check active runtimes: tubo ps"
+		if strings.HasPrefix(ref, "pipe/") {
+			hint = "start it first: tubo start " + ref
+		}
+		return withTry(fmt.Errorf("not_found: %s is not running", ref), hint)
+	}
 	if err != nil {
-		return withTry(fmt.Errorf("not_found: %s is not running", ref), "start it first: tubo start "+ref)
+		return err
 	}
 	if err := signalRun(run); err != nil {
 		return err

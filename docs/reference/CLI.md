@@ -28,7 +28,8 @@ Tubo's CLI is organized into three command families plus infrastructure:
 | `tubo start <pipe-ref>` | start a Pipe runtime (foreground, or `-d` detached) |
 | `tubo stop <ref>` | stop a running runtime |
 | `tubo restart <pipe-ref>` | restart a Pipe runtime detached |
-| `tubo rm <ref>` | remove a Service or Pipe (with `--force` for a running Pipe), or `--stale` runs |
+| `tubo rm <ref>` | remove a Service or Pipe (with `--force` for a running Pipe) |
+| `tubo rm --stale` | clean stale runs only; do not combine with a ref or `--force` |
 | `tubo logs <ref>` | show runtime logs (`--tail N`, `-f`) |
 | `tubo ps` | compact lifecycle/runtime overview |
 | `tubo top` | live runtime and network metrics (`--once`, `--interval`) |
@@ -54,9 +55,17 @@ Tubo's CLI is organized into three command families plus infrastructure:
 | `tubo relay --listen <addr> --public-addr <addr> [--expect-peer-id <id>]` | run a relay in the foreground; pin the canonical PeerID on managed relays to require an existing matching key before listening, never auto-provision a replacement |
 | `tubo authority start <cluster> --scope <scope>` | run a Scope authority in the foreground |
 | `tubo revoke invite --token-stdin` | revoke an exact invite using the full token from stdin, before or after redemption; no fallback to a scoped JTI |
-| `tubo revoke <type> <id>` | revoke invites, sessions, access or publish grants. `revoke invite` accepts a JTI or the full exact invite token and resolves the invite family deterministically: an invite redeemed through the exact path revokes as `exact.invite` under its exact Pipe ID (obsolete exact invites included), and a full token argument revokes the still-UNREDEEMED exact invite by its decoded JTI and Pipe audience; any other invite revokes as the legacy scoped `share.invite` in the current Scope. `pipe-access` revocation advances the exact epoch: a fresh share+accept at the new epoch re-authorizes |
-| `tubo keygen swarm --out <file>` | generate a swarm key |
+| `tubo revoke <type> <id>` | revoke invites, Pipe access or scoped publish grants. `revoke invite` accepts a JTI or the full exact invite token and resolves the invite family deterministically: an invite redeemed through the exact path revokes as `exact.invite` under its exact Pipe ID (obsolete exact invites included), and a full token argument revokes the still-UNREDEEMED exact invite by its decoded JTI and Pipe audience; any other invite revokes as the legacy scoped `share.invite` in the current Scope. `pipe-access` revocation advances the exact epoch: a fresh share+accept at the new epoch re-authorizes |
+| `tubo keygen swarm --out <file>` | create a private swarm key in a new file; never overwrite or follow an existing output symlink |
 | `tubo version` | version information |
+
+### Endpoint input and private infrastructure (development build)
+
+- `attach` and `service create` accept `http://host:port`, `https://host:port`, `tcp://host:port` or `unix:///absolute/path`. Specify a nonzero port even for HTTP(S). A byte tunnel shares the whole endpoint: URL credentials, non-root paths, queries and fragments are rejected. These checks apply to new inputs, not old definitions.
+- `connect --local` and `pipe create --ingress local://…` require a host and port. Zero selects an ephemeral port. Prefer `127.0.0.1:0`; wildcard addresses expose the listener beyond loopback. Validation is syntactic, not a DNS lookup or bind test. An occupied listener can still fail after acceptance; free the port and start the saved Pipe, not another redemption.
+- `join overlay` validates the relay address, key format, private permissions and reachability mode before replacing the overlay. `config validate` is offline, not proof of relay availability. No overlay is required for public exact sharing. `scope use` requires overlay configuration. `scope join --token-stdin` reads one private membership invite with the same framing as `accept`; `--token` remains visible in argv. A join cannot replace an owned Scope, an existing issuer or a namespace secret. Only trust invites received through an authenticated channel.
+- `relay` and `authority start` are foreground commands. They do not implement JSON snapshots: use `inspect relay/default --json` or `inspect authority/<cluster> --json` from a second terminal. Previously ignored `--json` is now rejected instead of silently blocking.
+- `revoke pipe-access` and `revoke pipe-publish` require the local publishing Pipe's ref or ID. `pipe-access` fences exact access under the Pipe ID, even on a scoped publication. `pipe-publish` fences a stale publish grant at restart, requires a co-located Scope authority and does not take a running publisher offline. Remote publisher revocation returns `unsupported`. `revoke session` returns `unsupported`: a persisted row cannot terminate an already established stream. To remove exact access, revoke Pipe access on the publisher; to also end live streams, stop that Pipe. This affects **all** its recipients.
 
 ## Command grammar
 

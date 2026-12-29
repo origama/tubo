@@ -316,7 +316,10 @@ func (a App) keygenSwarm(f flags) error {
 		return err
 	}
 	content := "/key/swarm/psk/1.0.0/\n/base16/\n" + hex.EncodeToString(data) + "\n"
-	if err := os.WriteFile(out, []byte(content), 0o600); err != nil {
+	if err := createSecretFile(out, []byte(content)); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return errors.New("conflict: swarm key output already exists; choose a new --out path")
+		}
 		return err
 	}
 	return a.emit(f.bools["json"], map[string]any{"path": out}, out)
@@ -431,6 +434,12 @@ func (a App) start(ctx context.Context, state *store.Store, f flags) error {
 		return err
 	}
 	if f.bools["detach"] {
+		if _, _, _, err := state.Pipe(ctx, ref); err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return withTry(fmt.Errorf("not_found: %s is not defined", ref), "list local definitions: tubo get pipes --cached-only")
+			}
+			return err
+		}
 		a.progressf("starting %s...\n", ref)
 		run, err := a.startDetached(ctx, state, ref)
 		if err != nil {
@@ -529,6 +538,9 @@ func (a App) emitConnect(jsonOutput bool, result usecase.ConnectExactResult, run
 func (a App) attach(ctx context.Context, state *store.Store, f flags) error {
 	name := f.values["name"]
 	target := f.args[0]
+	if err := validateServiceTarget(target); err != nil {
+		return err
+	}
 	result, err := a.UseCases.Attach(ctx, usecase.AttachInput{Name: name, Target: target})
 	if err != nil {
 		return err
@@ -604,6 +616,9 @@ func (a App) connect(ctx context.Context, state *store.Store, f flags) error {
 	if token != "" && remote != "" {
 		return errors.New("invalid_input: connect requires exactly one of --token-stdin, --token or --remote; see 'tubo connect --help'")
 	}
+	if !validHostPort(f.values["local"], true) {
+		return errors.New("invalid_input: --local requires host:port (0-65535); use 127.0.0.1:0 for a free loopback port")
+	}
 	// The carrier protocol depends on the exchange: redemption for a fresh
 	// invite, renewal for an already-accepted remote Pipe.
 	proto := usecaseRenewalProtocol
@@ -672,6 +687,9 @@ func serviceSpec(name, target string) (domain.ServiceSpec, error) {
 	if err != nil {
 		return domain.ServiceSpec{}, err
 	}
+	if err := validateServiceTarget(target); err != nil {
+		return domain.ServiceSpec{}, err
+	}
 	scheme := strings.ToLower(strings.SplitN(target, ":", 2)[0])
 	kind := domain.ServiceKind(scheme)
 	if scheme == "https" {
@@ -693,6 +711,10 @@ func (a App) pipeCreate(ctx context.Context, state *store.Store, f flags) error 
 	ingressRaw, err := f.required("ingress")
 	if err != nil {
 		return err
+	}
+	listen, local := strings.CutPrefix(ingressRaw, "local://")
+	if ingressRaw != "tubo" && (!local || !validHostPort(listen, true)) {
+		return errors.New("invalid_input: --ingress requires tubo or local://host:port (0-65535)")
 	}
 	ref, err := domain.NewRef(domain.KindPipe, f.args[0])
 	if err != nil {
@@ -767,12 +789,10 @@ func (a App) pipeCreate(ctx context.Context, state *store.Store, f flags) error 
 		} else {
 			return scopeErr
 		}
-	} else if strings.HasPrefix(ingressRaw, "local://") {
-		spec.Ingress = domain.PipeIngress{Kind: domain.IngressLocal, Listen: strings.TrimPrefix(ingressRaw, "local://")}
+	} else {
+		spec.Ingress = domain.PipeIngress{Kind: domain.IngressLocal, Listen: listen}
 		spec.Visibility = domain.VisibilityPrivate
 		spec.Access = domain.AccessMembers
-	} else {
-		return errors.New("invalid_input: ingress must be tubo or local://host:port")
 	}
 	created, err := state.PutPipe(ctx, spec, ownerPath, grant)
 	if err != nil {
@@ -795,6 +815,11 @@ func (a App) scopeCreate(ctx context.Context, state *store.Store, f flags) error
 	} else if !errors.Is(err, domain.ErrNotFound) {
 		return err
 	}
+	if _, err := state.Membership(ctx, scope.String()); err == nil {
+		return errors.New("conflict: this installation is already a member of the Scope")
+	} else if !errors.Is(err, domain.ErrNotFound) {
+		return err
+	}
 	authorityPath := state.SecretPath("authorities", scope.Cluster+".key")
 	private, err := authority.GeneratePrivate(authorityPath)
 	if err != nil {
@@ -805,13 +830,13 @@ func (a App) scopeCreate(ctx context.Context, state *store.Store, f flags) error
 	if _, err := rand.Read(secret); err != nil {
 		return err
 	}
-	if err := writeSecretExclusive(namespacePath, []byte(base64.RawURLEncoding.EncodeToString(secret))); err != nil {
+	if err := writeNamespaceSecret(state, *scope, []byte(base64.RawURLEncoding.EncodeToString(secret))); err != nil {
 		return err
 	}
 	value := store.Scope{Name: scope.String(), AuthorityPublic: authority.PublicString(private.Public().(ed25519.PublicKey)), AuthorityKeyFile: authorityPath, NamespaceKeyFile: namespacePath}
 	if err := state.PutScope(ctx, value); err != nil {
 		_ = os.Remove(namespacePath)
-		_ = os.Remove(authorityPath)
+		// The cluster signing key may already serve other namespaces.
 		return fmt.Errorf("persistence_failed: create scope: %w", err)
 	}
 	return a.emit(f.bools["json"], map[string]any{"ref": "scope/" + scope.String(), "status": "created"}, "scope/"+scope.String()+" created")
@@ -834,7 +859,7 @@ func (a App) scopeInvite(ctx context.Context, state *store.Store, f flags) error
 		return err
 	}
 	run, err := state.Run(ctx, "authority/"+scope.Cluster)
-	if err != nil || run.Status != "ready" {
+	if err != nil || localPipeStatus(run, nil) != "ready" || run.Address == "" {
 		return errors.New("authority_unreachable: authority must be ready")
 	}
 	duration := 24 * time.Hour
@@ -873,13 +898,10 @@ func (a App) scopeInvite(ctx context.Context, state *store.Store, f flags) error
 }
 
 func (a App) scopeJoin(ctx context.Context, state *store.Store, f flags) error {
-	tokenValue, err := f.required("token")
-	if err != nil {
-		return err
-	}
+	tokenValue := f.values["token"]
 	token, err := authority.Decode(tokenValue)
 	if err != nil {
-		return err
+		return errors.New("invalid_input: invalid membership invite encoding")
 	}
 	public, err := authority.PublicFromString(token.Issuer)
 	if err != nil {
@@ -888,23 +910,43 @@ func (a App) scopeJoin(ctx context.Context, state *store.Store, f flags) error {
 	if err := token.Verify(public, time.Now().UTC()); err != nil {
 		return err
 	}
-	if token.Type != "membership.invite" || token.AuthorityAddress == "" || token.NamespaceKey == "" {
-		return errors.New("invalid membership invite")
+	secret, err := base64.RawURLEncoding.Strict().DecodeString(token.NamespaceKey)
+	if token.Type != "membership.invite" || token.AuthorityAddress == "" || err != nil || len(secret) != 32 || len(token.NamespaceKey) != 43 {
+		return errors.New("invalid_input: invalid membership invite")
+	}
+	switch token.Role {
+	case "member", "viewer", "publisher", "forwarder":
+	default:
+		return errors.New("invalid_input: invalid membership role")
 	}
 	scope := token.Scope.String()
-	clientPath := state.SecretPath("memberships", strings.ReplaceAll(scope, "/", "-")+".key")
-	if _, err := os.Stat(clientPath); os.IsNotExist(err) {
-		if _, err := authority.GeneratePrivate(clientPath); err != nil {
-			return err
+	// An invite authenticates its issuer, not a right to replace local trust.
+	if _, err := state.Scope(ctx, scope); err == nil {
+		return errors.New("conflict: this installation already owns the Scope")
+	} else if !errors.Is(err, domain.ErrNotFound) {
+		return err
+	}
+	if prior, err := state.Membership(ctx, scope); err == nil {
+		if prior.AuthorityPublic != token.Issuer {
+			return errors.New("conflict: Scope already joined with a different authority")
 		}
-	} else if err != nil {
+	} else if !errors.Is(err, domain.ErrNotFound) {
+		return err
+	}
+	clientPath := state.SecretPath("memberships", strings.ReplaceAll(scope, "/", "-")+".key")
+	if _, err := authority.GeneratePrivate(clientPath); err != nil {
 		return err
 	}
 	namespacePath := state.SecretPath("namespaces", token.Scope.Cluster, token.Scope.Namespace, "current.secret")
-	if err := os.MkdirAll(filepath.Dir(namespacePath), 0o700); err != nil {
-		return err
-	}
-	if err := os.WriteFile(namespacePath, []byte(token.NamespaceKey), 0o600); err != nil {
+	if err := writeNamespaceSecret(state, token.Scope, []byte(token.NamespaceKey)); errors.Is(err, os.ErrExist) {
+		info, err := os.Lstat(namespacePath)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() != int64(len(token.NamespaceKey)) {
+			return errors.New("conflict: existing namespace secret cannot be verified")
+		}
+		if prior, err := os.ReadFile(namespacePath); err != nil || string(prior) != token.NamespaceKey {
+			return errors.New("conflict: invite cannot replace an existing namespace secret")
+		}
+	} else if err != nil {
 		return err
 	}
 	membership := store.Membership{Scope: scope, Role: token.Role, Token: tokenValue, AuthorityPublic: token.Issuer, AuthorityAddress: token.AuthorityAddress, ClientKeyFile: clientPath}
@@ -965,6 +1007,9 @@ func (a App) joinOverlay(ctx context.Context, state *store.Store, f flags) error
 	if reachability != "private" && reachability != "public" {
 		return errors.New("invalid_input: force-reachability must be private or public")
 	}
+	if err := store.ValidateOverlay([]string{relay}, absolute, reachability); err != nil {
+		return fmt.Errorf("invalid_input: join overlay: %w", err)
+	}
 	if err := state.PutOverlay(ctx, relay, absolute, reachability); err != nil {
 		return err
 	}
@@ -973,8 +1018,13 @@ func (a App) joinOverlay(ctx context.Context, state *store.Store, f flags) error
 
 func (a App) revoke(ctx context.Context, state *store.Store, f flags) error {
 	rawType, id := f.args[0], f.args[1]
-	if rawType != "invite" && rawType != "session" && rawType != "pipe-access" && rawType != "pipe-publish" {
-		return fmt.Errorf("invalid_input: revoke type must be invite, session, pipe-access, or pipe-publish")
+	if rawType == "session" {
+		// Session IDs are minted at open. Writing a row after that check
+		// cannot terminate an active stream or prevent a new session ID.
+		return errors.New("unsupported: cannot revoke an individual live session; stop the owner Pipe to end its streams and revoke pipe-access to block new opens")
+	}
+	if rawType != "invite" && rawType != "pipe-access" && rawType != "pipe-publish" {
+		return errors.New("invalid_input: revoke type must be invite, pipe-access, or pipe-publish")
 	}
 
 	// Family resolution. Only `revoke invite <jti>` disambiguates between the
@@ -1019,34 +1069,43 @@ func (a App) revoke(ctx context.Context, state *store.Store, f flags) error {
 		} else {
 			typeName = "share.invite"
 			current, curErr := state.CurrentScope(ctx)
+			if os.IsNotExist(curErr) || errors.Is(curErr, domain.ErrNotFound) {
+				return errors.New("not_found: no exact redemption or current Scope; for an unredeemed exact invite use 'tubo revoke invite --token-stdin' on the owner")
+			}
 			if curErr != nil {
 				return curErr
 			}
 			scope = current
 		}
 	default:
-		// pipe ref / pipe id / current-scope resolution for pipe-access,
-		// pipe-publish, and session.
-		switch {
-		case strings.HasPrefix(id, "pipe/"):
-			spec, _, _, pipeErr := state.Pipe(ctx, id)
-			if pipeErr != nil {
-				return pipeErr
+		// Resolve IDs and refs through the same local publication. An
+		// arbitrary ID or a recipient's local listener is not an authority.
+		spec, ownerKey, _, pipeErr := state.Pipe(ctx, id)
+		if errors.Is(pipeErr, domain.ErrNotFound) {
+			return errors.New("not_found: revoke requires a published Pipe ref or ID on its owner; check 'tubo get pipes --wide'")
+		}
+		if pipeErr != nil {
+			return fmt.Errorf("persistence_failed: find publication: %w", pipeErr)
+		}
+		if spec.Ingress.Kind != domain.IngressTubo || ownerKey == "" {
+			return errors.New("invalid_input: revoke access on the publishing machine, not the local listener")
+		}
+		id = spec.PipeID
+		// Exact redemption, renewal and admission always read the Pipe ID
+		// epoch, even when the same publication also has a discovery Scope.
+		scope = id
+		if typeName == "pipe-publish" {
+			if spec.Scope == nil {
+				return errors.New("invalid_input: pipe-publish requires a scoped publication; use pipe-access for an exact Pipe")
 			}
-			id = spec.PipeID
-			if spec.Scope != nil {
-				scope = spec.Scope.String()
-			} else {
-				scope = spec.PipeID
+			scope = spec.Scope.String()
+			// Startup checks the local publish epoch. A remote write would
+			// not fence that grant on this publisher.
+			if _, err := state.Scope(ctx, scope); errors.Is(err, domain.ErrNotFound) {
+				return errors.New("unsupported: pipe-publish requires a co-located Scope authority; stop the publisher to take it offline")
+			} else if err != nil {
+				return fmt.Errorf("persistence_failed: look up local Scope authority: %w", err)
 			}
-		case strings.HasPrefix(id, "pip_"):
-			scope = id
-		default:
-			current, err := state.CurrentScope(ctx)
-			if err != nil {
-				return err
-			}
-			scope = current
 		}
 	}
 	// A pipe-access (or pipe-publish) revocation advances the authoritative
@@ -1060,7 +1119,7 @@ func (a App) revoke(ctx context.Context, state *store.Store, f flags) error {
 		}
 		epoch = current + 1
 	}
-	if _, membershipErr := state.Membership(ctx, scope); membershipErr == nil {
+	if _, membershipErr := state.Membership(ctx, scope); membershipErr == nil && typeName == "share.invite" {
 		h, _, hostErr := appRuntime.OpenOverlayHost(ctx, state, fmt.Sprintf("revoke-%d", os.Getpid()))
 		if hostErr != nil {
 			return hostErr
@@ -1070,6 +1129,8 @@ func (a App) revoke(ctx context.Context, state *store.Store, f flags) error {
 		if revokeErr != nil {
 			return revokeErr
 		}
+	} else if membershipErr != nil && !errors.Is(membershipErr, domain.ErrNotFound) {
+		return fmt.Errorf("persistence_failed: look up revocation authority: %w", membershipErr)
 	} else if err := state.Revoke(ctx, scope, typeName, id, epoch); err != nil {
 		return fmt.Errorf("persistence_failed: %w", err)
 	}
@@ -1129,28 +1190,53 @@ func runPipeForeground(ctx context.Context, state *store.Store, ref string, exac
 	return err
 }
 
-func writeSecretExclusive(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+func writeNamespaceSecret(state *store.Store, scope domain.Scope, data []byte) error {
+	root, err := os.OpenRoot(state.SecretPath())
+	if err != nil {
 		return err
 	}
-	if err := os.Chmod(filepath.Dir(path), 0o700); err != nil {
+	defer root.Close()
+	var dir string
+	for _, part := range []string{"namespaces", scope.Cluster, scope.Namespace} {
+		dir = filepath.Join(dir, part)
+		if err := root.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		info, err := root.Lstat(dir)
+		if err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
+			return errors.New("conflict: unsafe namespace directory")
+		}
+	}
+	path := filepath.Join(dir, "current.secret")
+	file, err := root.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
 		return err
 	}
+	return finishSecret(file, data, func() { _ = root.Remove(path) })
+}
+
+// The output of keygen can be outside TUBO_HOME: never change permissions
+// of a caller-selected existing directory or replace an existing file.
+func createSecretFile(path string, data []byte) error {
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
-	if _, err := file.Write(data); err != nil {
-		file.Close()
-		os.Remove(path)
-		return err
+	return finishSecret(file, data, func() { _ = os.Remove(path) })
+}
+
+func finishSecret(file *os.File, data []byte, cleanup func()) error {
+	_, err := file.Write(data)
+	if err == nil {
+		err = file.Sync()
 	}
-	if err := file.Sync(); err != nil {
-		file.Close()
-		os.Remove(path)
-		return err
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
 	}
-	return file.Close()
+	if err != nil {
+		cleanup()
+	}
+	return err
 }
 
 func loadOrGeneratePrivate(path string) (ed25519.PrivateKey, error) {

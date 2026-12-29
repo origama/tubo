@@ -26,6 +26,7 @@ contract:
 	./tests/contracts/e2e-three-machine.sh
 
 integration:
+	./tests/integration/cli-scope.sh
 	./tests/integration/private-http.sh
 	./tests/integration/journey-a-durable.sh
 

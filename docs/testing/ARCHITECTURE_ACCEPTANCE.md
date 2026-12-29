@@ -14,6 +14,10 @@ These criteria complement prototype [`ACCEPTANCE_MATRIX.md`](ACCEPTANCE_MATRIX.m
 
 No E2E pass can waive architecture dependency evidence.
 
+## P0 release evidence — not A1 advancement
+
+[CLI release matrix](CLI_RELEASE.md) separates public command behavior from help, simulations and external gates. `tests/integration/cli-scope.sh` exercises a nonmember's exact byte stream on a scoped publication. Both ref and ID revocation must deny a fresh stream before any TCP target connection, without stopping the listener or publisher. This protects the existing Journey A contract independently of discovery topology; it is not proof of a scoped lease path. `journey-a-durable.sh` separately checks live stream closure at expiry and access renewal for a new stream.
+
 ## Implemented evidence: A0 issue #21
 
 `go test ./internal/domain` covers canonical HTTP(S)/TCP/Unix Services, rejected A2A/MCP product capabilities, Scope-less Tubo Pipe definition, malformed optional Scope, and invalid/self Pipe targets. Unused prototype grant/envelope types with L3 authority semantics have no L0 consumer and are removed. `go test ./internal/runtime` proves prototype published-Pipe runtime rejects a Scope-less Tubo definition before dereference. `make architecture` runs deterministic `go list -deps` validation that permits only standard-library dependencies for `internal/domain`. This is L0-only evidence: prototype runtime remains Scope-centric, and Journey A, runtime ownership, Carrier/Session, authorization, persistence, and use-case acceptance remain later A0 work.

@@ -153,6 +153,12 @@ Session rows record the observed stream transport (`direct`, `relayed` or `unkno
 
 `supervisors` maps a primary ref to an operator-selected manager, exact unit label, and unit path. It is separate from runs so an installed unit may exist while its resource is stopped. A supervisor record is scheduling metadata, never authority or resource identity. Deleting a stale run never deletes a supervisor registration. `launchd` install commits the registry only after exact-label bootstrap; bootout/uninstall waits for matching process identity before registry removal.
 
+## Private overlay and membership updates (development build)
+
+Only absent overlay configuration permits default public bootstrap. Invalid, incomplete or multi-document private configuration fails instead of being treated as missing. Use a regular `config.yaml` (at most 1 MiB), not a symlink. The state home, `secrets`, `logs` and `run` must be actual directories, not symlinks. Namespace creation refuses symlinked or group/world-accessible namespace directories instead of changing their permissions. `join overlay` checks the proposed relay, private swarm key file and mode before replacement; `config validate` performs the same local checks without dialing. `keygen swarm` creates a new `0600` file exclusively and leaves existing parent permissions alone.
+
+Membership changes for an existing Scope must preserve its issuer, including during concurrent upsert. Joining never overwrites an existing namespace secret. Scope creation and joining reject conflicting local ownership. Removing a failed namespace registration must not delete a cluster signing key shared by other namespaces. No schema migration, automatic key rotation or retroactive cleanup is performed.
+
 ## Detached startup
 
 1. Reserve the canonical Pipe ref with the live launcher's PID and fingerprint.

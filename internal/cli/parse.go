@@ -148,8 +148,8 @@ func parseCommand(spec *commandSpec, args []string) (flags, error) {
 			}
 			return f, nil
 		}
-	} else if spec.id() == "accept" && f.values["token"] == "" {
-		return flags{}, fmt.Errorf("invalid_input: accept: --token is required unless using --token-stdin; see 'accept --help'")
+	} else if (spec.id() == "accept" || spec.id() == "scope join") && f.values["token"] == "" {
+		return flags{}, fmt.Errorf("invalid_input: %s: --token is required unless using --token-stdin; see 'tubo %s --help'", spec.id(), spec.id())
 	}
 	if len(f.args) < spec.minArgs || (spec.maxArgs >= 0 && len(f.args) > spec.maxArgs) {
 		return flags{}, positionalError(spec, f.args)

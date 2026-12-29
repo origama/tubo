@@ -104,7 +104,7 @@ echo "OK: Host B joined overlay"
 # pipe, starts daemon.
 # stderr (progress/hints) is captured separately: --json stdout must be exactly
 # one parseable JSON value.
-OUTPUT="$(printf '%s\n' "$INVITE" | env TUBO_HOME="$HOST_B" "$T" connect --token-stdin --local 127.0.0.1:0 --name west -d --json 2>"$WORK/connect-hb.err" || true)"
+OUTPUT="$(printf '%s\n' "$INVITE" | env TUBO_HOME="$HOST_B" "$T" --log-level info connect --token-stdin --local 127.0.0.1:0 --name west -d --json 2>"$WORK/connect-hb.err" || true)"
 if [[ -z "$OUTPUT" ]]; then
   echo "FAIL: connect produced no output" >&2
   ls -la "$HOST_B/logs/" 2>/dev/null >&2 || true
@@ -233,7 +233,8 @@ echo "OK: tampered invite rejected"
 # ============================================================
 # 8. Shared-home lifecycle and cleanup
 # ============================================================
-echo "--- Step 8: Concurrent lifecycle"
+echo "--- Step 8: Live CLI and concurrent lifecycle"
+python3 "$ROOT/tests/integration/cli-runtime.py" "$WORK"
 python3 "$ROOT/tests/integration/concurrent-lifecycle.py" "$WORK" "$HTTP_PORT"
 stop_pipe "$HOST_B" pipe/east
 stop_pipe "$HOST_A" pipe/extra

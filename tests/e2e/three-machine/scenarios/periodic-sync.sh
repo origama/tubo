@@ -237,7 +237,7 @@ PY
   publisher_token="$(printf '%s' "$publisher_invite" | json_get "value['token']")"
   validate_generated_value "$publisher_token"; periodic_secret_record "$publisher_token"
   remote_home_sh "$PUBLISHER_HOST" "$PUBLISHER_HOME" "'$REMOTE_ROOT/bin/tubo' join overlay --relay '$relay_addr' --swarm-key '$REMOTE_ROOT/swarm.key' --force-reachability private --json" >/dev/null
-  remote_home_sh "$PUBLISHER_HOST" "$PUBLISHER_HOME" "'$REMOTE_ROOT/bin/tubo' scope join --token '$publisher_token' --json" >/dev/null
+  printf '%s\n' "$publisher_token" | remote_home_sh "$PUBLISHER_HOST" "$PUBLISHER_HOME" "'$REMOTE_ROOT/bin/tubo' scope join --token-stdin --json" >/dev/null
   unset publisher_invite publisher_token
   periodic_capture_scope authority
   periodic_assert 'authority scope assertion failed' "$ARTIFACTS/authority-scope-authority.json" <<'PY'
@@ -272,7 +272,7 @@ PY
   member_token="$(printf '%s' "$member_invite" | json_get "value['token']")"
   validate_generated_value "$member_token"; periodic_secret_record "$member_token"
   client_sh "$CLIENT_BIN" join overlay --relay "$relay_addr" --swarm-key "$LOCAL_ROOT/swarm.key" --force-reachability private --json >/dev/null
-  client_sh "$CLIENT_BIN" scope join --token "$member_token" --json >/dev/null
+  printf '%s\n' "$member_token" | client_sh "$CLIENT_BIN" scope join --token-stdin --json >/dev/null
   unset member_invite member_token
   client_sh "$CLIENT_BIN" get pipes --scope solar/default --refresh --json >"$ARTIFACTS/client-pipes-setup.json"
   periodic_client_scope >"$ARTIFACTS/client-scope-before-contenders.json"
