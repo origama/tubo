@@ -19,6 +19,7 @@ import (
 	"github.com/theupdateframework/go-tuf/v2/metadata/config"
 	"github.com/theupdateframework/go-tuf/v2/metadata/trustedmetadata"
 	"github.com/theupdateframework/go-tuf/v2/metadata/updater"
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -27,25 +28,22 @@ const (
 	maxMetadata = 64 << 10
 )
 
-// Single writer, private temporary directory, trusted local storage. Provisioning
+// Private temporary directory, trusted local storage. Provisioning
 // is a separate operation; a restart must never silently recreate a missing pin.
 type client struct{ dir, peer string }
 
 func provision(t *testing.T, k *keySet) client {
 	c := client{dir: t.TempDir(), peer: newPeer(t)}
-	if err := c.Persist(t.Context(), metadata.ROOT, k.root(t, 1, nil, k.roots[:2])); err != nil {
+	dir, err := c.lock(unix.LOCK_EX)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	store := roleStore{dir: dir, docs: make(map[string][]byte)}
+	if err := store.Persist(t.Context(), metadata.ROOT, k.root(t, 1, nil, k.roots[:2])); err != nil {
 		t.Fatal(err)
 	}
 	return c
-}
-
-func (c client) path(role string) (string, error) {
-	switch role {
-	case metadata.ROOT, metadata.TIMESTAMP, metadata.SNAPSHOT, metadata.TARGETS:
-		return filepath.Join(c.dir, role+".json"), nil
-	default:
-		return "", errors.New("only top-level roles are supported")
-	}
 }
 
 func readBounded(path string, limit int64) ([]byte, error) {
@@ -64,34 +62,6 @@ func readBounded(path string, limit int64) ([]byte, error) {
 	return data, nil
 }
 
-func (c client) Load(ctx context.Context, role string) ([]byte, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	path, err := c.path(role)
-	if err != nil {
-		return nil, err
-	}
-	return readBounded(path, maxMetadata)
-}
-
-func (c client) Persist(ctx context.Context, role string, data []byte) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	path, err := c.path(role)
-	if err != nil {
-		return err
-	}
-	if len(data) == 0 || len(data) > maxMetadata {
-		return errors.New("invalid metadata size")
-	}
-	if err := os.WriteFile(path+".new", data, 0600); err != nil {
-		return err
-	}
-	return os.Rename(path+".new", path)
-}
-
 var errTarget = errors.New("missing or invalid Tubo target")
 
 func checkTarget(info *metadata.TargetFiles) error {
@@ -101,15 +71,63 @@ func checkTarget(info *metadata.TargetFiles) error {
 	return nil
 }
 
-// Only authenticated root metadata can name the Tubo verifier key. Neither
-// targets metadata nor the bundle itself gets to supply its own trust anchor.
-func (c client) verify(root *metadata.Metadata[metadata.RootType], raw []byte, now time.Time) (*bundle.Bundle, error) {
+// Only the authenticated root metadata may name the Tubo signer.
+func bootstrapPin(root *metadata.Metadata[metadata.RootType]) (bundle.Root, error) {
 	id, _ := root.Signed.UnrecognizedFields[pinField].(string)
 	pub, err := hex.DecodeString(id)
-	if err != nil || len(pub) != ed25519.PublicKeySize {
-		return nil, bundle.ErrUnpinnedRoot
+	if err != nil || len(pub) != ed25519.PublicKeySize || hex.EncodeToString(pub) != id {
+		return bundle.Root{}, bundle.ErrUnpinnedRoot
 	}
-	pin := bundle.Root{KeyID: id, Role: bundle.RoleBootstrap, Public: pub}
+	return bundle.Root{KeyID: id, Role: bundle.RoleBootstrap, Public: pub}, nil
+}
+
+// go-tuf checks the old and new signature thresholds. Additionally keep the
+// lab's minimum quorum and role separation invariant across replacements.
+func validateRoot(data []byte) error {
+	r, err := metadata.Root().FromBytes(data)
+	if err != nil {
+		return err
+	}
+	pin, err := bootstrapPin(r)
+	if err != nil {
+		return err
+	}
+	seen := map[string]bool{string(pin.Public): true}
+	for _, name := range metadata.TOP_LEVEL_ROLE_NAMES {
+		role := r.Signed.Roles[name]
+		if role == nil || role.Threshold < 1 || role.Threshold > len(role.KeyIDs) ||
+			(name == metadata.ROOT && (role.Threshold < 2 || len(role.KeyIDs) < 3)) {
+			return errors.New("insufficient role quorum")
+		}
+		for _, id := range role.KeyIDs {
+			key := r.Signed.Keys[id]
+			if key == nil {
+				return errors.New("missing role key")
+			}
+			pub, err := key.ToPublicKey()
+			ed, ok := pub.(ed25519.PublicKey)
+			if err != nil || !ok || len(ed) != ed25519.PublicKeySize || seen[string(ed)] {
+				return errors.New("invalid or reused role key")
+			}
+			seen[string(ed)] = true
+		}
+	}
+	return nil
+}
+
+func (c client) verify(chain *trustedmetadata.TrustedMetadata, raw []byte, now time.Time) (*bundle.Bundle, error) {
+	// The experiment uses an exclusive upper bound for every layer, even
+	// when a library considers equality with the expiration instant valid.
+	for _, until := range []time.Time{chain.Root.Signed.Expires, chain.Timestamp.Signed.Expires,
+		chain.Snapshot.Signed.Expires, chain.Targets[metadata.TARGETS].Signed.Expires} {
+		if !now.Before(until) {
+			return nil, &metadata.ErrExpiredMetadata{Msg: "bootstrap metadata expired"}
+		}
+	}
+	pin, err := bootstrapPin(chain.Root)
+	if err != nil {
+		return nil, err
+	}
 	b, err := bundle.ParseVerify(raw, []bundle.Root{pin}, now)
 	if err != nil {
 		return nil, err
@@ -125,7 +143,21 @@ func (c client) refresh(ctx context.Context, repo mirror) error {
 	if err != nil {
 		return err
 	}
-	cfg.Fetcher, cfg.MetadataStore = repo, c
+	cfg.Fetcher = repo
+	return c.update(ctx, cfg)
+}
+
+func (c client) update(ctx context.Context, cfg *config.UpdaterConfig) error {
+	dir, err := c.lock(unix.LOCK_EX)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	store, err := loadRoles(dir)
+	if err != nil {
+		return err
+	}
+	cfg.MetadataStore = store
 	cfg.RootMaxLength, cfg.TargetsMaxLength, cfg.SnapshotMaxLength = maxMetadata, maxMetadata, maxMetadata
 	u, err := updater.NewContext(ctx, cfg)
 	if err != nil {
@@ -138,6 +170,15 @@ func (c client) refresh(ctx context.Context, repo mirror) error {
 	if err := checkTarget(info); err != nil {
 		return err
 	}
+	chain := u.GetTrustedMetadataSet()
+	// Timestamp-only renewal: reuse bytes only if authorized by the current
+	// metadata, still signed by the current Tubo key and valid at use time.
+	if raw, err := readBounded(filepath.Join(c.dir, target), bundle.MaxBundleSize); err == nil && info.VerifyLengthHashes(raw) == nil {
+		if _, err := c.verify(&chain, raw, time.Now()); err != nil {
+			return err
+		}
+		return ctx.Err()
+	}
 	// go-tuf verifies the target before writing it. Stage separately because
 	// the Tubo signature, validity window and expected peer still need checks.
 	stage := filepath.Join(c.dir, target+".new")
@@ -146,7 +187,7 @@ func (c client) refresh(ctx context.Context, repo mirror) error {
 	if err != nil {
 		return err
 	}
-	if _, err := c.verify(u.GetTrustedMetadataSet().Root, raw, time.Now()); err != nil {
+	if _, err := c.verify(&chain, raw, time.Now()); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
@@ -162,14 +203,19 @@ func (c client) offline(ctx context.Context) (*bundle.Bundle, error) {
 // Never equate 'active file present' with 'still authorized by current metadata'.
 // Recheck the chain on every offline read, including an interrupted update.
 func (c client) offlineAt(ctx context.Context, now time.Time) (*bundle.Bundle, error) {
-	docs := make(map[string][]byte)
-	for _, role := range []string{metadata.ROOT, metadata.TIMESTAMP, metadata.SNAPSHOT, metadata.TARGETS} {
-		raw, err := c.Load(ctx, role)
-		if err != nil {
-			return nil, err
-		}
-		docs[role] = raw
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
+	dir, err := c.lock(unix.LOCK_SH)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	store, err := loadRoles(dir)
+	if err != nil {
+		return nil, err
+	}
+	docs := store.docs
 	trusted, err := trustedmetadata.New(docs[metadata.ROOT])
 	if err != nil {
 		return nil, err
@@ -196,5 +242,5 @@ func (c client) offlineAt(ctx context.Context, now time.Time) (*bundle.Bundle, e
 	if err := info.VerifyLengthHashes(raw); err != nil {
 		return nil, err
 	}
-	return c.verify(trusted.Root, raw, now)
+	return c.verify(trusted, raw, now)
 }

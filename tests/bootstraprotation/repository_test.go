@@ -23,7 +23,7 @@ import (
 
 const base = "https://tubo.invalid/"
 
-// The only transport in the lab. Never delegate to an HTTP client.
+// In-memory transport. Never delegate missing fixtures to an HTTP client.
 type mirror map[string][]byte
 
 func (m mirror) DownloadFile(url string, limit int64, _ time.Duration) ([]byte, error) {

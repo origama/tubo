@@ -78,7 +78,7 @@ func TestMissingRootDoesNotReprovision(t *testing.T) {
 	if err := c.refresh(t.Context(), repo); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(c.dir, "root.json")); err != nil {
+	if err := os.Remove(filepath.Join(c.dir, trustFile)); err != nil {
 		t.Fatal(err)
 	}
 	repo["1.root.json"] = k.root(t, 1, nil, k.roots[:2])
