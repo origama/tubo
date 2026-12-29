@@ -278,6 +278,46 @@ func TestRejectsEmptyAddressAtSign(t *testing.T) {
 
 // === 12 Trust-Material Tests (governance issue #45, Step 10A) ===
 
+// Rehearse a client-side root replacement without production signing keys,
+// network calls, clock changes or a fallback to downloaded trust material.
+func TestOfflineBootstrapRotationOverlap(t *testing.T) {
+	old, oldSigner := testRoot(t, RoleBootstrap)
+	next, nextSigner := testRoot(t, RoleBootstrap)
+	next.KeyID = "test-root-b"
+	id, _ := testID(t)
+	address := validRelayAddr(t, id)
+	cutover := nowUTC()
+	day := 24 * time.Hour
+	issue := func(root Root, signer ed25519.PrivateKey, start, end time.Time) []byte {
+		raw, err := Sign(&Bundle{Version: 1, Kind: KindBootstrap, RootKeyID: root.KeyID,
+			PeerID: id, Addresses: []string{address}, NotBefore: start, NotAfter: end}, signer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	previous := issue(old, oldSigner, cutover.Add(-120*day), cutover)
+	updated := issue(next, nextSigner, cutover.Add(-45*day), cutover.Add(120*day))
+	check := func(raw []byte, pinned Root, at time.Time, want error) {
+		t.Helper()
+		b, err := ParseVerify(raw, []Root{pinned}, at)
+		if !errors.Is(err, want) {
+			t.Fatalf("%s at %v: got %v, want %v", pinned.KeyID, at, err, want)
+		}
+		if err == nil && (b.PeerID != id || len(b.Addresses) != 1 || b.Addresses[0] != address) {
+			t.Fatal("relay identity changed")
+		}
+	}
+	overlap := cutover.Add(-45 * day)
+	check(previous, old, overlap, nil)
+	check(updated, next, overlap, nil)
+	check(updated, old, overlap, ErrUnpinnedRoot)
+	check(previous, next, overlap, ErrUnpinnedRoot)
+	check(previous, old, cutover.Add(-time.Nanosecond), nil)
+	check(previous, old, cutover, ErrExpired)
+	check(updated, next, cutover, nil)
+}
+
 func productionFixtureTime() time.Time {
 	return time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
 }

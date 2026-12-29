@@ -8,6 +8,8 @@ Run `tubo doctor --bootstrap-only --json` with a build that supports it. This re
 
 The v0.13.0 bundle expires **2027-02-23 00:00 UTC**, exclusive. Its single-use signing root cannot be reused. New release builds with this gate require **more than 30 days** remaining, so the current bundle stops qualifying at **2027-01-24 00:00 UTC**. Clients already installed do not acquire new roots automatically. This deadline concerns zero-config resolution, not the lifetime of an already-open Session.
 
+For an offline rehearsal, run `go test ./internal/reachability/bundle -run TestOfflineBootstrapRotationOverlap`. Ephemeral test roots and one test PeerID exercise overlapping validity windows, mutual rejection of unpinned roots and old-client expiry at the exact boundary. This neither signs nor deploys a production replacement.
+
 ## Prepare replacement trust material
 
 1. Obtain operator approval and independently confirm the expected relay identity and public addresses. A listening TCP port is not identity evidence. Confirm recovery procedures for the existing host key on isolated infrastructure.
