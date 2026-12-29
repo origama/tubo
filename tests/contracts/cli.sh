@@ -12,6 +12,7 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 BIN="$WORK_DIR/tubo"
 (cd "$ROOT_DIR" && go build -o "$BIN" ./cmd/tubo)
 export TUBO_HOME="$WORK_DIR/home"
+python3 "$ROOT_DIR/tests/contracts/cli-public.py" "$BIN"
 
 # ---- Help surface (no Store/network touched) ----
 "$BIN" help >"$WORK_DIR/help.out"

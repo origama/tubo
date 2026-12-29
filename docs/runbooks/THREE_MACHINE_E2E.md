@@ -159,7 +159,7 @@ acknowledgement. The manual campaign (executed 2026-09-05, evidence in
 4. **Owner side** (`oripi`): `join overlay`, run an HTTP fixture,
    `attach http://… --name origin -d`, `share pipe/origin` → one-time
    invite.
-5. **Client side** (macb): `join overlay`, `accept --token <invite>`
+5. **Client side** (macb): `join overlay`, `accept --token-stdin` (private input; use the same stdin discipline for `scope join`)
    (durable binding persisted; initial short-lived AccessLease), then
    `connect --remote <pipe-id> --local 127.0.0.1:PORT -d` — no further
    invite.

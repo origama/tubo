@@ -1,5 +1,7 @@
 # Testing
 
+See [CLI release evidence](CLI_RELEASE.md) for the executable command inventory, local behavioral tests, simulated launchd boundary and remaining release gates. `make contract` includes public command discovery and error checks; `make integration` also runs an isolated authority, viewer and nonmember recipient.
+
 Testing is layered:
 
 ```text

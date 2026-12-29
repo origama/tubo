@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+- CLI release checks now enumerate every public command, exercise a scoped authority and viewer locally, and inspect live HTTP sessions, logs and metrics. Supervision tests simulate launchd; real reboot/relogin remains unverified.
+- Fixed standalone `rm --stale`, missing-resource guidance and misleading revocation success. Pipe revocation requires a local publication; unsupported individual session termination is explicitly rejected. Foreground relay/authority reject the previously ignored `--json` flag.
+- New endpoint inputs require explicit ports and reject URL paths or credentials that cannot limit a raw byte tunnel. Private overlay checks reject malformed config and unsafe keys; swarm key generation never overwrites existing files. Added `scope join --token-stdin` and protected existing Scope trust from replacement.
 - Pipe startup reservations track the live owner. Concurrent cleanup cannot remove a replacement run by ref alone. Failed detached children no longer consume the full readiness timeout; `start` requires a canonical `pipe/<name>` ref.
 - Concurrent first opens of the same `TUBO_HOME` now retry transient SQLite contention while enabling WAL, before starting migrations. Persistent locks still fail startup. No schema change.
 - Local Pipe views report the last observed stream path for this run, not the bootstrap route. Historical `relayed` values are unreliable. `top` distinguishes unavailable network samples from zero peers; a live degraded run is no longer replaced on start.

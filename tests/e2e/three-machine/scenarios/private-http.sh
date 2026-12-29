@@ -56,7 +56,7 @@ run_private_http() {
   log 'joining clean macb state as member'
   mkdir -p "$CLIENT_HOME"
   client_sh "$CLIENT_BIN" join overlay --relay "$relay_addr" --swarm-key "$LOCAL_ROOT/swarm.key" --force-reachability private --json >"$ARTIFACTS/client-overlay.json"
-  client_sh "$CLIENT_BIN" scope join --token "$member_token" --json >"$ARTIFACTS/client-scope.json"
+  printf '%s\n' "$member_token" | client_sh "$CLIENT_BIN" scope join --token-stdin --json >"$ARTIFACTS/client-scope.json"
 
   log 'waiting for verified pipe discovery on macb'
   pipes="$(wait_client_json "'$CLIENT_BIN' get pipes --scope solar/default --json" "any(item.get('id') == '$origin_pipe_id' for item in value['items'])" True 120)" || fail 'client did not discover origin pipe'
@@ -68,7 +68,7 @@ run_private_http() {
   log 'verifying viewer discovery and connect denial from separate clean state'
   mkdir -p "$VIEWER_HOME"
   env TUBO_HOME="$VIEWER_HOME" "$CLIENT_BIN" join overlay --relay "$relay_addr" --swarm-key "$LOCAL_ROOT/swarm.key" --force-reachability private --json >"$ARTIFACTS/viewer-overlay.json"
-  env TUBO_HOME="$VIEWER_HOME" "$CLIENT_BIN" scope join --token "$viewer_token" --json >"$ARTIFACTS/viewer-scope.json"
+  printf '%s\n' "$viewer_token" | env TUBO_HOME="$VIEWER_HOME" "$CLIENT_BIN" scope join --token-stdin --json >"$ARTIFACTS/viewer-scope.json"
   viewer_pipes=''
   viewer_found=0
   for _ in $(seq 1 60); do
