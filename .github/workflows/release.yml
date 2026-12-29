@@ -197,38 +197,21 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
       - uses: actions/download-artifact@v4
         with:
           pattern: release-*
           path: release
           merge-multiple: true
 
-      - name: Create or update GitHub Release assets
+      - name: Stage, verify and publish a new GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.prepare.outputs.tag }}
           TAG_OBJECT: ${{ needs.prepare.outputs.tag_object }}
-        run: |
-          set -euo pipefail
-
-          # Compare the ref object itself, including annotated tags. Its peeled
-          # commit was pinned in prepare. Do not recreate a deleted tag.
-          verify_tag() {
-            local current
-            current="$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq '.object.sha')" || return 1
-            [[ -n "$TAG_OBJECT" && "$current" = "$TAG_OBJECT" ]] || {
-              echo '::error::release tag changed after preparation'
-              return 1
-            }
-          }
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG already exists; replacing release assets"
-          else
-            verify_tag
-            gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes
-          fi
-
-          verify_tag
-          gh release upload "$TAG" release/* --clobber
-          gh release view "$TAG" --json url --jq .url
+        run: python3 -I .github/scripts/publish-release.py
