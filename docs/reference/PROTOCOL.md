@@ -27,7 +27,7 @@ repository; only the public key and signed bundle bytes are embedded.
 /tubo/authority/2.1
 ```
 
-All decoders are length-bounded before allocation. Protocol errors reset only the affected stream.
+All decoders are length-bounded before allocation. Malformed frames and failed writes reset only the affected stream. A successfully written terminal `OpenResult` with `OK=false` ends the handshake with a normal stream close, not a reset that can discard the queued denial. No Session starts. A missing result or transport reset is never evidence of authorization or of a particular denial reason.
 
 ### Session resume (removed from the A0 path)
 
