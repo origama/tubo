@@ -22,3 +22,26 @@ jobs:
         run: make audit
       - name: Repository hygiene
         run: ./tests/verify-repo-hygiene.sh
+
+  bootstrap-rotation-lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: tests/bootstraprotation
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tests/bootstraprotation/go.mod
+          cache-dependency-path: tests/bootstraprotation/go.sum
+      - name: Verify isolated module and test offline rotation
+        run: |
+          go mod tidy -diff
+          go mod verify
+          go vet ./...
+          GOPROXY=off go test -race -count=1 ./...
+      - name: Audit lab dependencies including test code
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -test ./...

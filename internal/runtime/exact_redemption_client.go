@@ -40,8 +40,8 @@ type ExactReachabilityAcquirer struct {
 // NewExactReachabilityAcquirer creates a reachability acquirer that opens
 // a libp2p host and dials the given address. The host is opened once at
 // construction and reused across Acquire calls.
-func NewExactReachabilityAcquirer(ctx context.Context, state *store.Store, proto protocol.ID) (*ExactReachabilityAcquirer, error) {
-	h, relayAddr, err := OpenOverlayHost(ctx, state, "exact-reach")
+func (n Network) NewExactReachabilityAcquirer(ctx context.Context, state *store.Store, proto protocol.ID) (*ExactReachabilityAcquirer, error) {
+	h, relayAddr, err := n.OpenOverlayHost(ctx, state, "exact-reach")
 	if err != nil {
 		return nil, fmt.Errorf("exact_reachability: open host: %w", err)
 	}

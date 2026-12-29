@@ -30,7 +30,7 @@ func TestRunPublishedPipeScopeLessIngressOpensWithoutPublishGrant(t *testing.T) 
 	// it takes the Journey-A scope-less path, which requires reachability
 	// configuration. With no overlay configured it fails deterministically
 	// on reachability (never a temporary provider).
-	err = runPublishedPipe(ctx, state, domain.PipeSpec{
+	err = (Network{}).runPublishedPipe(ctx, state, domain.PipeSpec{
 		Ref:        ref,
 		Ingress:    domain.PipeIngress{Kind: domain.IngressTubo},
 		Target:     mustServiceRef(t, "service/origin"),

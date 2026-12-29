@@ -10,6 +10,8 @@ The v0.13.0 bundle expires **2027-02-23 00:00 UTC**, exclusive. Its single-use s
 
 For an offline rehearsal, run `go test ./internal/reachability/bundle -run TestOfflineBootstrapRotationOverlap`. Ephemeral test roots and one test PeerID exercise overlapping validity windows, mutual rejection of unpinned roots and old-client expiry at the exact boundary. This neither signs nor deploys a production replacement.
 
+For an independent-update experiment, see the [offline bootstrap rotation lab](../testing/BOOTSTRAP_ROTATION.md). It tests ordinary renewal and key changes with a simulated mirror. It is not part of the shipped client and does not extend the deadlines above.
+
 ## Prepare replacement trust material
 
 1. Obtain operator approval and independently confirm the expected relay identity and public addresses. A listening TCP port is not identity evidence. Confirm recovery procedures for the existing host key on isolated infrastructure.

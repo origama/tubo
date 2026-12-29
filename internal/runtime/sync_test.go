@@ -226,7 +226,7 @@ func TestStartScopeSyncSkipsLocalAuthorityWithoutMembership(t *testing.T) {
 	if err := state.PutRun(ctx, store.Run{PrimaryRef: "authority/solar", Kind: "authority", PID: 0, Status: "ready"}); err != nil {
 		t.Fatal(err)
 	}
-	stop, err := StartScopeSync(ctx, state, "solar/default", "authority/solar")
+	stop, err := (Network{}).StartScopeSync(ctx, state, "solar/default", "authority/solar")
 	if err != nil {
 		t.Fatal(err)
 	}

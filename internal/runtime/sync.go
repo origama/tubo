@@ -21,6 +21,7 @@ const (
 // SyncController owns periodic authority-2.1 cache reconciliation for one
 // membership-backed runtime. Lease ownership is local scheduling only.
 type SyncController struct {
+	Network         Network
 	State           *store.Store
 	Scope           string
 	HolderRef       string
@@ -96,7 +97,7 @@ func (c SyncController) settings() (cadence, ttl, renew, timeout time.Duration, 
 	attempt = c.Attempt
 	if attempt == nil {
 		attempt = func(ctx context.Context, lease store.ScopeSyncLease) error {
-			_, err := FetchRecordsWithOptions(ctx, c.State, c.Scope, FetchRecordsOptions{ScopeSyncLease: &lease})
+			_, err := FetchRecordsWithOptions(ctx, c.State, c.Scope, FetchRecordsOptions{Network: c.Network, ScopeSyncLease: &lease})
 			return err
 		}
 	}
@@ -213,7 +214,7 @@ func (c SyncController) nextDue(ctx context.Context, fallback time.Time) time.Ti
 
 // StartScopeSync starts only a real membership holder. Local authorities never
 // self-sync or mint membership tokens; authority state remains source-of-truth.
-func StartScopeSync(ctx context.Context, state *store.Store, scope, holderRef string) (func(), error) {
+func (n Network) StartScopeSync(ctx context.Context, state *store.Store, scope, holderRef string) (func(), error) {
 	if _, err := state.Membership(ctx, scope); err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
 			return func() {}, nil
@@ -228,7 +229,7 @@ func StartScopeSync(ctx context.Context, state *store.Store, scope, holderRef st
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = (SyncController{State: state, Scope: scope, HolderRef: holderRef, ProcessIdentity: run.ProcessIdentity}).Run(controllerCtx)
+		_ = (SyncController{Network: n, State: state, Scope: scope, HolderRef: holderRef, ProcessIdentity: run.ProcessIdentity}).Run(controllerCtx)
 	}()
 	return func() {
 		cancel()

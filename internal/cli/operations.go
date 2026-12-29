@@ -446,9 +446,10 @@ type doctorCheck struct {
 	ExpiresAt string `json:"expires_at,omitempty"`
 }
 
-func bootstrapCheck(now time.Time) doctorCheck {
+func (a App) bootstrapCheck(ctx context.Context) doctorCheck {
 	check := doctorCheck{Name: "bootstrap", Status: "warning"}
-	b, err := bundle.VerifyProduction(now)
+	now := a.currentTime()
+	_, until, err := a.Network.Bootstrap.Verify(ctx, now)
 	switch {
 	case errors.Is(err, bundle.ErrExpired):
 		check.Detail = "public bootstrap expired; check the clock and update Tubo"
@@ -457,9 +458,15 @@ func bootstrapCheck(now time.Time) doctorCheck {
 	case err != nil:
 		check.Detail = "public bootstrap verification failed; reinstall a verified Tubo release"
 	default:
-		check.ExpiresAt = b.NotAfter.UTC().Format(time.RFC3339)
+		check.ExpiresAt = until.UTC().Format(time.RFC3339)
 		check.Detail = "verified public bootstrap; expires " + check.ExpiresAt
-		if b.NotAfter.Sub(now) <= 60*24*time.Hour {
+		if a.Network.Bootstrap != nil {
+			if until.Sub(now) <= 24*time.Hour {
+				check.Detail += "; refresh bootstrap metadata before expiry"
+			} else {
+				check.Status = "ok"
+			}
+		} else if until.Sub(now) <= 60*24*time.Hour {
 			check.Detail += "; update Tubo before expiry"
 		} else {
 			check.Status = "ok"
@@ -478,7 +485,7 @@ func (a App) doctor(ctx context.Context, state *store.Store, f flags) error {
 		}
 	}
 	if _, err := state.Config(); os.IsNotExist(err) {
-		checks = append(checks, bootstrapCheck(a.currentTime()))
+		checks = append(checks, a.bootstrapCheck(ctx))
 	} else {
 		_, configErr := state.ValidateConfig()
 		add("config", configErr)
