@@ -44,9 +44,10 @@ Cleanup requires the exact `TUBO_E2E_RUN_ID`; this prevents broad `/tmp` deletio
 
 ## Preflight
 
+From inside a checkout of [origama/tubo](https://github.com/origama/tubo), use the repository root regardless of the local directory name:
+
 ```bash
-cd ~/local_repos/origama/tuboRebuilt
-make e2e-three-machine-preflight
+cd "$(git rev-parse --show-toplevel)" && make e2e-three-machine-preflight
 ```
 
 This checks local build/SSH tools, both SSH aliases, remote OS/architecture, curl, writable `/tmp`, and that selected relay, publisher HTTP, local client, and periodic-sync contender ports are not already listening. It builds an owner-only per-run SSH `known_hosts` bundle only from existing operator-verified alias entries in `~/.ssh/known_hosts`; it never runs `ssh-keyscan`, accepts changed keys, or uses SSH multiplexing. Each host gets a fresh non-multiplexed probe with relevant effective SSH settings and full failure stderr. Failed scenario preflight writes retained local `artifacts/report.json` with phase `preflight` and stable `preflight_failure`; it never collects artifacts or runs cleanup because no run state exists.
