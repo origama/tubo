@@ -1,11 +1,15 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net"
 	"testing"
 	"time"
+
+	core "github.com/libp2p/go-libp2p/core/network"
 
 	"github.com/origama/tubo/internal/domain"
 	"github.com/origama/tubo/internal/openauth"
@@ -32,6 +36,72 @@ const seamPub = "client-public-key"
 
 func newOpen() wire.OpenPipe {
 	return wire.OpenPipe{PipeID: seamPID, ChallengeProof: "proof", AccessLease: "lease", HopLimit: 3}
+}
+
+// Unlike net.Pipe, a muxed stream may discard queued bytes on Reset.
+// Exercise handle, not just serve, to check the final transport action.
+type bufferedDenialStream struct {
+	core.Stream
+	request, response bytes.Buffer
+	failResult        bool
+	closed, reset     int
+}
+
+func (s *bufferedDenialStream) SetDeadline(time.Time) error { return nil }
+func (s *bufferedDenialStream) Read(p []byte) (int, error)  { return s.request.Read(p) }
+func (s *bufferedDenialStream) Write(p []byte) (int, error) {
+	if s.failResult && s.request.Len() == 0 {
+		return 0, io.ErrClosedPipe
+	}
+	return s.response.Write(p)
+}
+func (s *bufferedDenialStream) Close() error { s.closed++; return nil }
+func (s *bufferedDenialStream) Reset() error { s.reset++; s.response.Reset(); return nil }
+
+func TestHandlePreservesTerminalDenial(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		truncated, failWrite bool
+	}{
+		{"denied", false, false}, {"truncated open", true, false}, {"failed denial write", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stream := &bufferedDenialStream{failResult: tc.failWrite}
+			if err := wire.WriteFrame(&stream.request, wire.ClientHello{Version: "2.0", ClientPublic: seamPub}); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.truncated {
+				if err := wire.WriteFrame(&stream.request, newOpen()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s, owner, _ := buildPipeForwardServer(t, &fakeDownstreamRecorder{}, seamPID, mustRuntimeRef(t, "service/s1"))
+			defer owner.Close()
+			s.authorizer = &fakeOpenAuthorizer{err: errors.New("private detail")}
+			s.dialFunc = func(domain.ServiceSpec) (net.Conn, error) { t.Fatal("denied open reached target"); return nil, nil }
+			s.handle(stream)
+			if tc.truncated || tc.failWrite {
+				if stream.reset != 1 || stream.closed != 0 {
+					t.Fatal("incomplete exchange must reset exactly once")
+				}
+				return
+			}
+			if stream.closed != 1 || stream.reset != 0 {
+				t.Fatalf("complete denial: close=%d reset=%d", stream.closed, stream.reset)
+			}
+			var hello wire.ServerHello
+			var result wire.OpenResult
+			if err := wire.ReadFrame(&stream.response, &hello); err != nil {
+				t.Fatal(err)
+			}
+			if err := wire.ReadFrame(&stream.response, &result); err != nil {
+				t.Fatal(err)
+			}
+			if result.OK || result.ErrorCode != "authorization_denied" || result.Message != "authorization denied" || result.RetryClass != "terminal" || result.SessionID != "" || stream.response.Len() != 0 {
+				t.Fatal("missing or malformed terminal denial")
+			}
+		})
+	}
 }
 
 func TestAuthorizeOpenDenialNeverDialsTarget(t *testing.T) {
