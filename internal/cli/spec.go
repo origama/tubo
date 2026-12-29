@@ -96,9 +96,10 @@ var commands = []*commandSpec{
 			{name: "detach", short: "d", help: "run the Pipe detached; print readiness"},
 			{name: "json", help: "emit one JSON object on stdout"},
 		},
-		detail: `attach defines a local Service for <target> (http://…, tcp://host:port,
-or a unix path) and defines a Pipe targeting it. With -d the Pipe is started
-detached and the command returns once it is ready; without -d the Pipe runs in
+		detail: `attach defines a local Service and a Pipe targeting it. Use http://host:port,
+https://host:port, tcp://host:port or unix:///absolute/path. A byte tunnel
+exposes the entire endpoint, not an HTTP path. Omit credentials, query and
+fragment. With -d the command returns once the Pipe is ready; otherwise it runs in
 the foreground until Ctrl-C. Re-attaching the same name reuses existing
 definitions. Share a ready Pipe with: tubo share pipe/<name>.`,
 	},
@@ -124,7 +125,7 @@ later with: tubo connect --remote <pipe-id> --local 127.0.0.1:PORT.`,
 			{name: "token-stdin", help: "read one exact invite from a pipe or file (preferred)"},
 			{name: "token", value: true, help: "exact invite (visible in process arguments)"},
 			{name: "remote", value: true, help: "already-accepted remote Pipe ID; renews through the durable binding, no invite needed"},
-			{name: "local", value: true, required: true, help: "local listen address (host:port); 127.0.0.1:0 picks a free loopback port"},
+			{name: "local", value: true, required: true, help: "listen on host:port (0-65535); 127.0.0.1:0 picks a free loopback port"},
 			{name: "name", value: true, help: "friendly name for the local Pipe (default: deterministic name from the remote Pipe ID)"},
 			{name: "detach", short: "d", help: "run the Pipe detached; print readiness"},
 			{name: "json", help: "emit one JSON object on stdout"},
@@ -164,9 +165,11 @@ owned local Pipe. Behavioral notes and next steps go to stderr.`,
 		minArgs: 1,
 		maxArgs: 1,
 		flags: []flagSpec{
-			{name: "target", value: true, required: true, help: "http://…, tcp://host:port, or unix path"},
+			{name: "target", value: true, required: true, help: "http://host:port, https://host:port, tcp://host:port or unix:///absolute/path"},
 			{name: "json", help: "emit one JSON object on stdout"},
 		},
+		detail: `A byte tunnel exposes the entire endpoint, not an HTTP path.
+Specify a port even for HTTP(S). Omit credentials, query and fragment.`,
 	},
 	{
 		path:    []string{"pipe", "create"},
@@ -176,7 +179,7 @@ owned local Pipe. Behavioral notes and next steps go to stderr.`,
 		minArgs: 1,
 		maxArgs: 1,
 		flags: []flagSpec{
-			{name: "ingress", value: true, required: true, help: "tubo (network ingress) or local://host:port"},
+			{name: "ingress", value: true, required: true, help: "tubo (network ingress) or local://host:port (0-65535; 0 picks a free port)"},
 			{name: "target", value: true, required: true, help: "service/<name> or pipe/<ref>"},
 			{name: "scope", value: true, help: "scope for a tubo ingress (required for tubo)"},
 			{name: "visibility", value: true, help: "visibility policy for a tubo ingress"},
@@ -419,9 +422,10 @@ Live network and byte metrics belong to top.`,
 	{
 		path:    []string{"scope", "join"},
 		summary: "redeem a membership invite",
-		usage:   "tubo scope join --token <invite> [--json]",
+		usage:   "tubo scope join (--token-stdin|--token <invite>) [--json]",
 		flags: []flagSpec{
-			{name: "token", value: true, required: true, help: "membership invite"},
+			{name: "token-stdin", help: "read one membership invite from a pipe or file (preferred)"},
+			{name: "token", value: true, help: "membership invite"},
 			{name: "json", help: "emit one JSON object on stdout"},
 		},
 	},
@@ -437,14 +441,14 @@ Live network and byte metrics belong to top.`,
 	{
 		path:    []string{"authority", "start"},
 		summary: "start a Scope authority",
-		usage:   "tubo authority start <cluster> --scope <cluster/namespace> [--json]",
+		usage:   "tubo authority start <cluster> --scope <cluster/namespace>",
 		args:    []string{"<cluster>"},
 		minArgs: 1,
 		maxArgs: 1,
 		flags: []flagSpec{
 			{name: "scope", value: true, required: true, help: "authority scope"},
-			{name: "detach", short: "d", help: "unused; use tubo supervise install authority/<cluster>"},
-			{name: "json", help: "emit one JSON object on stdout"},
+			{name: "detach", short: "d", obsolete: "use tubo supervise install authority/<cluster>"},
+			{name: "json", obsolete: "use tubo inspect authority/<cluster> --json in another terminal"},
 		},
 		detail: `authority start runs a scope authority in the foreground. Detached
 authority launch and recovery are provided by supervision:
@@ -453,13 +457,13 @@ authority launch and recovery are provided by supervision:
 	{
 		path:    []string{"relay"},
 		summary: "run a relay in the foreground",
-		usage:   "tubo relay --listen <multiaddr> --public-addr <addr> [--expect-peer-id <id>] [--swarm-key <file>] [--json]",
+		usage:   "tubo relay --listen <multiaddr> --public-addr <addr> [--expect-peer-id <id>] [--swarm-key <file>]",
 		flags: []flagSpec{
 			{name: "listen", value: true, required: true, help: "listen multiaddr"},
 			{name: "public-addr", value: true, required: true, help: "publicly reachable address"},
 			{name: "expect-peer-id", value: true, help: "require an existing identity matching this exact PeerID; never generate a replacement"},
 			{name: "swarm-key", value: true, help: "optional swarm key file"},
-			{name: "json", help: "emit one JSON object on stdout"},
+			{name: "json", obsolete: "use tubo inspect relay/default --json in another terminal"},
 		},
 	},
 	{
@@ -475,8 +479,13 @@ authority launch and recovery are provided by supervision:
 	},
 	{
 		path:    []string{"revoke"},
-		summary: "revoke an invite, session, access, or publish grant",
-		usage:   "tubo revoke <invite|session|pipe-access|pipe-publish> <id> [--json]\n  tubo revoke invite --token-stdin [--json]",
+		summary: "revoke an invite, Pipe access, or a scoped publish grant",
+		usage:   "tubo revoke <invite|pipe-access|pipe-publish> <id> [--json]\n  tubo revoke invite --token-stdin [--json]",
+		detail: `Use pipe-access on the publisher with pipe/<name> or its Pipe ID.
+This blocks new opens under the old authorization, not existing streams.
+For an unredeemed exact invite, provide the full token via --token-stdin.
+Individual live session termination is not supported; stop the owner Pipe
+to end its streams. Stopping alone does not revoke access.`,
 		args:    []string{"<type>", "<id>"},
 		minArgs: 2,
 		maxArgs: 2,

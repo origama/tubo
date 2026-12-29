@@ -1069,10 +1069,7 @@ func TestCurrentScopePeerAliasAndTransactionalRemoval(t *testing.T) {
 	}
 	defer state.Close()
 	key := filepath.Join(home, "swarm.key")
-	if err := os.WriteFile(key, []byte("test"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := state.PutOverlay(ctx, "/ip4/127.0.0.1/tcp/4001/p2p/peer", key, "private"); err != nil {
+	if err := state.PutOverlay(ctx, "/ip4/127.0.0.1/tcp/4001/p2p/12D3KooWSoLbunv7D2wE4QFsRAdZR8oqSD2ruhh18gPN1A9d3Rnv", key, "private"); err != nil {
 		t.Fatal(err)
 	}
 	if err := state.PutScope(ctx, Scope{Name: "solar/default", AuthorityPublic: "public", AuthorityKeyFile: "authority", NamespaceKeyFile: "namespace"}); err != nil {
@@ -1084,8 +1081,8 @@ func TestCurrentScopePeerAliasAndTransactionalRemoval(t *testing.T) {
 	if current, err := state.CurrentScope(ctx); err != nil || current != "solar/default" {
 		t.Fatalf("current scope: %q %v", current, err)
 	}
-	if _, err := state.ValidateConfig(); err != nil {
-		t.Fatal(err)
+	if config, err := state.Config(); err != nil || config.CurrentScope != "solar/default" || config.SwarmKeyFile != key {
+		t.Fatalf("scope change did not preserve overlay: %v", err)
 	}
 	alias := PeerAlias{PeerID: "12D3KooWTest", Name: "relay", Note: "operator only"}
 	if err := state.PutPeerAlias(ctx, alias); err != nil {

@@ -127,9 +127,11 @@ Public sharing is unlisted and invite-only by default. A0 exact share embeds one
 
 ## Revocation
 
+**Development CLI:** Exact access epochs are always keyed by Pipe ID, including on a scoped publication. Both `revoke pipe-access pipe/<name>` and `revoke pipe-access <id>` invalidate old exact access for subsequent opens. `revoke pipe-publish` on a co-located Scope authority blocks restart with the stale grant, not current traffic. A remote authority write would not update the publisher's local fence, so this CLI refuses that operation. These are not membership revocation commands.
+
 - access leases are short-lived;
 - refresh leases are longer and checked by the authority;
-- invite JTI, session ID, pipe-access epoch, and pipe-publish state are revocable;
+- invite JTI, pipe-access epoch and scoped pipe-publish state are revocable. **Current CLI correction:** `revoke session` is unsupported. A freshly generated session ID is checked at admission only; adding a row later cannot terminate that stream. Revoke exact Pipe access to block new opens and stop the publisher to end current streams. No live per-session termination is claimed;
 - already-issued offline access remains valid until lease expiry unless pipe checks its local authoritative revocation state before OpenOK; gossip propagation is future work.
 - access leases expire after 10 minutes; refresh leases expire after 48 hours and require authority online check. Refresh affects later sessions only. There is no live in-session renewal on the A0 path: on carrier/authorization failure the session terminates and a new authorized connection is required.
 

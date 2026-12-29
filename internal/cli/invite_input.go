@@ -21,7 +21,7 @@ func readInvite(in io.Reader) (string, error) {
 			return "", errors.New("invalid_input: pipe the invite to --token-stdin or redirect a file; do not paste into an echoing terminal")
 		}
 	}
-	invalid := errors.New("invalid_input: expected a single exact invite on stdin")
+	invalid := errors.New("invalid_input: expected a single invite on stdin")
 	data, err := io.ReadAll(io.LimitReader(in, accesslease.MaxBytes+3))
 	if err != nil {
 		return "", invalid

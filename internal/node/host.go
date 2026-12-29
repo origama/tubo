@@ -22,6 +22,8 @@ import (
 	circuitrelay "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/relay"
 	holepunch "github.com/libp2p/go-libp2p/p2p/protocol/holepunch"
 	ma "github.com/multiformats/go-multiaddr"
+
+	"github.com/origama/tubo/internal/relayaddr"
 )
 
 type Options struct {
@@ -179,32 +181,7 @@ func loadOrCreateIdentity(path string) (crypto.PrivKey, error) {
 }
 
 func RelayInfo(address string) (*peer.AddrInfo, error) {
-	value, err := ma.NewMultiaddr(address)
-	if err != nil {
-		return nil, fmt.Errorf("invalid relay address: %w", err)
-	}
-	p2pCount := 0
-	hasCircuit := false
-	ma.ForEach(value, func(component ma.Component) bool {
-		switch component.Protocol().Code {
-		case ma.P_P2P:
-			p2pCount++
-		case ma.P_CIRCUIT:
-			hasCircuit = true
-		}
-		return true
-	})
-	if p2pCount != 1 || hasCircuit {
-		return nil, errors.New("invalid relay address: require one terminal relay peer and no circuit")
-	}
-	info, err := peer.AddrInfoFromP2pAddr(value)
-	if err != nil {
-		return nil, fmt.Errorf("invalid relay address: %w", err)
-	}
-	if len(info.Addrs) != 1 {
-		return nil, errors.New("invalid relay address: missing relay transport")
-	}
-	return info, nil
+	return relayaddr.Parse(address)
 }
 
 // RelayAddress renders one canonical relay multiaddr from transport facts.

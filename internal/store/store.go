@@ -8,17 +8,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
+	"github.com/libp2p/go-libp2p/core/pnet"
 	"gopkg.in/yaml.v3"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/origama/tubo/internal/domain"
+	"github.com/origama/tubo/internal/relayaddr"
 )
 
 const SchemaVersion = 14
@@ -216,7 +220,15 @@ func openWithDriver(ctx context.Context, driverName string) (*Store, error) {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return nil, fmt.Errorf("create %s: %w", dir, err)
 		}
-		if err := os.Chmod(dir, 0o700); err != nil {
+		// Never chmod a symlink target. Pin the directory until the mode
+		// change completes instead of checking then reopening the path.
+		d, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+		if err != nil {
+			return nil, fmt.Errorf("open private state directory: %w", err)
+		}
+		err = d.Chmod(0o700)
+		_ = d.Close()
+		if err != nil {
 			return nil, fmt.Errorf("chmod %s: %w", dir, err)
 		}
 	}
@@ -793,8 +805,22 @@ func (s *Store) FirstScope(ctx context.Context) (Scope, error) {
 	return s.Scope(ctx, name)
 }
 func (s *Store) PutMembership(ctx context.Context, v Membership) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO memberships(scope,role,token,authority_public,authority_address,client_key_file) VALUES(?,?,?,?,?,?) ON CONFLICT(scope) DO UPDATE SET role=excluded.role,token=excluded.token,authority_public=excluded.authority_public,authority_address=excluded.authority_address,client_key_file=excluded.client_key_file`, v.Scope, v.Role, v.Token, v.AuthorityPublic, v.AuthorityAddress, v.ClientKeyFile)
-	return err
+	// Recheck the authority at commit: competing first joins can both see
+	// an empty membership during preflight.
+	result, err := s.db.ExecContext(ctx, `INSERT INTO memberships(scope,role,token,authority_public,authority_address,client_key_file) VALUES(?,?,?,?,?,?)
+		ON CONFLICT(scope) DO UPDATE SET role=excluded.role,token=excluded.token,authority_address=excluded.authority_address,client_key_file=excluded.client_key_file
+		WHERE memberships.authority_public=excluded.authority_public`, v.Scope, v.Role, v.Token, v.AuthorityPublic, v.AuthorityAddress, v.ClientKeyFile)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return errors.New("conflict: Scope already joined with a different authority")
+	}
+	return nil
 }
 func (s *Store) Membership(ctx context.Context, scope string) (Membership, error) {
 	var v Membership
@@ -890,7 +916,17 @@ func (s *Store) writeConfig(config staticConfig) error {
 	return directory.Sync()
 }
 func (s *Store) readConfig() (staticConfig, error) {
-	data, err := os.ReadFile(filepath.Join(s.home, "config.yaml"))
+	// Only a genuinely absent file permits public bootstrap. A dangling
+	// symlink must not look like a clean install. Bound reads before decode.
+	file, err := os.OpenFile(filepath.Join(s.home, "config.yaml"), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return staticConfig{}, err
+	}
+	defer file.Close()
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+		return staticConfig{}, errors.New("config.yaml must be a regular file")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, (1<<20)+1))
 	if err != nil {
 		return staticConfig{}, err
 	}
@@ -903,23 +939,27 @@ func (s *Store) readConfig() (staticConfig, error) {
 	if err := decoder.Decode(&config); err != nil {
 		return config, err
 	}
+	if err := decoder.Decode(new(yaml.Node)); err != io.EOF {
+		return config, errors.New("config.yaml must contain exactly one YAML document")
+	}
 	if config.Version != 1 || config.CurrentContext == "" {
 		return config, errors.New("invalid static config")
 	}
 	return config, nil
 }
 func (s *Store) Overlay(_ context.Context) (relay, key, reachability string, err error) {
-	s.configMu.Lock()
-	defer s.configMu.Unlock()
-	config, err := s.readConfig()
-	if err != nil {
-		return "", "", "", fmt.Errorf("%w: overlay config: %v", domain.ErrNotFound, err)
-	}
-	value, ok := config.Contexts[config.CurrentContext]
-	if !ok || len(value.Overlay.Relays) == 0 || value.Overlay.Relays[0] == "" || value.Overlay.SwarmKeyFile == "" {
+	value, err := s.Config()
+	// Only an absent config permits callers to select public bootstrap.
+	if os.IsNotExist(err) {
 		return "", "", "", fmt.Errorf("%w: overlay", domain.ErrNotFound)
 	}
-	return value.Overlay.Relays[0], value.Overlay.SwarmKeyFile, value.Overlay.ForceReachability, nil
+	if err != nil {
+		return "", "", "", fmt.Errorf("overlay config: %w", err)
+	}
+	if len(value.Relays) == 0 || value.Relays[0] == "" || value.SwarmKeyFile == "" {
+		return "", "", "", errors.New("incomplete overlay config: relay and swarm key required")
+	}
+	return value.Relays[0], value.SwarmKeyFile, value.ForceReachability, nil
 }
 
 func (s *Store) Config() (ConfigView, error) {
@@ -941,20 +981,41 @@ func (s *Store) ValidateConfig() (ConfigView, error) {
 	if err != nil {
 		return value, err
 	}
-	if len(value.Relays) == 0 || strings.TrimSpace(value.Relays[0]) == "" {
-		return value, errors.New("config relay is required")
+	return value, ValidateOverlay(value.Relays, value.SwarmKeyFile, value.ForceReachability)
+}
+
+// ValidateOverlay checks a proposed or stored overlay locally, without dialing.
+func ValidateOverlay(relays []string, key, reachability string) error {
+	if len(relays) == 0 {
+		return errors.New("config relay is required")
 	}
-	if value.ForceReachability != "private" && value.ForceReachability != "public" {
-		return value, errors.New("config force_reachability must be private or public")
+	for _, relay := range relays {
+		if _, err := relayaddr.Parse(relay); err != nil {
+			return errors.New("invalid relay: expected a transport multiaddr ending in /p2p/<peer-id> without a circuit")
+		}
 	}
-	info, err := os.Stat(value.SwarmKeyFile)
+	if reachability != "private" && reachability != "public" {
+		return errors.New("config force_reachability must be private or public")
+	}
+	// Do not block if the configured path names a FIFO. Check the open file,
+	// not a prior stat of a path that may have been replaced.
+	file, err := os.OpenFile(key, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return value, fmt.Errorf("swarm key: %w", err)
+		return errors.New("swarm key file missing or unreadable")
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return errors.New("swarm key must be a regular file")
 	}
 	if info.Mode().Perm()&0o077 != 0 {
-		return value, errors.New("swarm key permissions must not allow group or other access")
+		return errors.New("swarm key permissions must not allow group or other access")
 	}
-	return value, nil
+	// Bound header reads and never surface decoder errors containing key data.
+	if _, err := pnet.DecodeV1PSK(io.LimitReader(file, 4096)); err != nil {
+		return errors.New("invalid swarm key: expected a libp2p v1 PSK")
+	}
+	return nil
 }
 
 func (s *Store) UseScope(ctx context.Context, scope string) error {
