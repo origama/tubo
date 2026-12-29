@@ -276,6 +276,36 @@ func TestRejectsEmptyAddressAtSign(t *testing.T) {
 	}
 }
 
+// A future reusable signer could renew a bundle without changing the pin.
+// ParseVerify authenticates each input independently; it is not an update policy.
+func TestSamePinRenewalAndOverlap(t *testing.T) {
+	pin, signer := testRoot(t, RoleBootstrap)
+	id, _ := testID(t)
+	cutover := nowUTC()
+	issue := func(start, end time.Time) []byte {
+		raw, err := Sign(&Bundle{Version: 1, Kind: KindBootstrap, RootKeyID: pin.KeyID,
+			PeerID: id, Addresses: []string{validRelayAddr(t, id)}, NotBefore: start, NotAfter: end}, signer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	old := issue(cutover.Add(-2*time.Hour), cutover)
+	renewed := issue(cutover.Add(-time.Hour), cutover.Add(time.Hour))
+	// Both verify during overlap, even when the older file arrives second.
+	for _, raw := range [][]byte{renewed, old} {
+		if _, err := ParseVerify(raw, []Root{pin}, cutover.Add(-time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := ParseVerify(old, []Root{pin}, cutover); !errors.Is(err, ErrExpired) {
+		t.Fatalf("old bundle at cutover: %v", err)
+	}
+	if _, err := ParseVerify(renewed, []Root{pin}, cutover); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // === 12 Trust-Material Tests (governance issue #45, Step 10A) ===
 
 // Rehearse a client-side root replacement without production signing keys,
