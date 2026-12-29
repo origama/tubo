@@ -2,7 +2,11 @@
 
 ## Source of work
 
-Non-trivial implementation work must be grounded in a GitHub Issue once this repository has a remote. Do not maintain a second task tracker in the repository. Design documents define contracts; issues define implementation status and ownership.
+[origama/tubo](https://github.com/origama/tubo) is the only active upstream. Open issues and pull requests there. Non-trivial implementation work must be grounded in a GitHub issue. Design documents define contracts; issues define implementation status and ownership. Older repositories are historical references, not additional push targets.
+
+- [GitHub Pages](.github/workflows/pages.yml) deploys [`site/`](site/README.md) to `www.tubo.click` from `main`. Site changes do not update installed clients.
+- [GitHub Releases](https://github.com/origama/tubo/releases) distributes tagged client builds. Clients embed the signed public bootstrap and its pinned public key. Follow the [bootstrap runbook](docs/runbooks/PUBLIC_BOOTSTRAP.md); never put signing secrets in Git or CI.
+- Preserve the [`prototype-v2-final` baseline](docs/implementation/PROTOTYPE_BASELINE.md) and published release tags. Historical evidence uses the repository names and commit IDs from the original runs.
 
 ## Before changing code
 
