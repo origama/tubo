@@ -21,6 +21,7 @@ build:
 	go build ./...
 
 contract:
+	python3 -I tests/contracts/release.py
 	./tests/contracts/install.sh
 	./tests/contracts/cli.sh
 	./tests/contracts/e2e-three-machine.sh

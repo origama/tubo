@@ -4,6 +4,7 @@
 
 ## [Unreleased]
 
+- Stage releases as drafts and verify all four archives and the checksum manifest before publication. Prereleases stay out of `latest`; reruns no longer replace published assets.
 - Preserve terminal Pipe-open denials on the wire instead of immediately resetting the stream. This prevents a revoked open from appearing as a generic stream reset when the denial was successfully written.
 
 - CLI release checks now enumerate every public command, exercise a scoped authority and viewer locally, and inspect live HTTP sessions, logs and metrics. Supervision tests simulate launchd; real reboot/relogin remains unverified.
