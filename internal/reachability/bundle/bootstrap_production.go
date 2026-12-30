@@ -3,29 +3,18 @@
 //
 // This file embeds the production bootstrap trust material: the pinned
 // bootstrap root public key and the signed bundle for relay.tubo.click.
-// The private key for tubo-bootstrap-root-2026-01 was generated outside this
-// repository, used to sign the bundle, and then permanently deleted from the
-// build environment. Only the public key and signed bundle bytes are embedded.
+// Only the public key and signed bundle bytes are embedded. The dedicated
+// signing key is held separately by the operator, never by the relay or CI.
 //
 // Bundle content:
 //   - Version: 1, Kind: bootstrap
-//   - Root key ID: tubo-bootstrap-root-2026-01
+//   - Root key ID: tubo-bootstrap-root-2026-02 (Ed25519)
 //   - Relay PeerID: 12D3KooWM2hGwzrJYGyjUwtzrzLZuPWAmjiG8JeNM5YYJNPeHLME
 //   - Addresses: /dns4/relay.tubo.click/tcp/4001, /ip4/172.232.189.160/tcp/4001
-//   - Validity: 2026-08-27T00:00:00Z to 2027-02-23T00:00:00Z (180 days)
-//   - Signature: Ed25519 / tubo-bootstrap-root-2026-01
+//   - Validity: [2026-12-30T00:00:00Z, 2027-06-28T00:00:00Z) (180 days)
 //
-// Governance: issue #45, Step 10A.
-//
-// Trust policy for root tubo-bootstrap-root-2026-01:
-//   - SINGLE-USE signing root: the private signing key was generated outside
-//     the repository, used to sign this bundle, and permanently deleted.
-//   - The current bundle CANNOT be renewed or reissued under this root.
-//   - Preserving the relay identity (PeerID, addresses) avoids re-signing
-//     for Step 10B; if provider identity/address material must change, a NEW
-//     root+bundle release is required under the current A0 model.
-//   - Runtime trust-root and bundle rotation remains A2 work.
-//   - The embedded bundle expires 2027-02-23.
+// The previous single-use root is not a fallback. Even same-key renewals
+// require an updated client distribution; there is no runtime root download.
 //
 // The public relay was upgraded in Step 10B. Local verification checks the
 // signed metadata only, not the availability of the live relay.
@@ -65,14 +54,13 @@ func ProductionRoots() []Root {
 // productionRoots is the set of pinned bootstrap trust roots.
 var productionRoots = []Root{
 	{
-		KeyID: "tubo-bootstrap-root-2026-01",
+		KeyID: "tubo-bootstrap-root-2026-02",
 		Role:  RoleBootstrap,
-		// Generated outside repository, signed bundle, private key deleted.
 		Public: []byte{
-			0x2a, 0x4c, 0x58, 0x8b, 0x7c, 0x73, 0x46, 0x46,
-			0xc7, 0xc3, 0x11, 0x68, 0x85, 0x3e, 0x2a, 0xbb,
-			0x33, 0x3b, 0xaa, 0x12, 0x4d, 0x1c, 0x93, 0x9b,
-			0x10, 0xf2, 0xf1, 0xee, 0x8d, 0xb1, 0xd2, 0x2a,
+			0x9b, 0x74, 0x23, 0x59, 0xbd, 0xfa, 0x76, 0x3e,
+			0x20, 0xcd, 0xb0, 0x6d, 0x1a, 0xb6, 0x3b, 0xcf,
+			0x00, 0x90, 0xf8, 0x78, 0x55, 0x25, 0xd5, 0xd1,
+			0x18, 0x19, 0xfa, 0xc9, 0x07, 0xda, 0xc9, 0x1f,
 		},
 	},
 }

@@ -24,8 +24,8 @@ func TestDetachedChildCannotDropRequiredBootstrapSource(t *testing.T) {
 func TestDoctorBootstrapBoundariesWithoutState(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "absent")
 	t.Setenv("TUBO_HOME", home)
-	from := time.Date(2026, 8, 27, 0, 0, 0, 0, time.UTC)
-	end := time.Date(2027, 2, 23, 0, 0, 0, 0, time.UTC)
+	from := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2027, 6, 28, 0, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		now            time.Time
 		status, detail string
@@ -63,7 +63,7 @@ func TestDoctorBootstrapBoundariesWithoutState(t *testing.T) {
 func TestDoctorCleanInstallNeedsNoOverlay(t *testing.T) {
 	t.Setenv("TUBO_HOME", t.TempDir())
 	var out bytes.Buffer
-	app := App{Out: &out, Err: &out, now: func() time.Time { return time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC) }}
+	app := App{Out: &out, Err: &out, now: func() time.Time { return time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC) }}
 	if err := app.Run(context.Background(), []string{"doctor"}); err != nil {
 		t.Fatal(err)
 	}

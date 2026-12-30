@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -349,7 +350,7 @@ func TestOfflineBootstrapRotationOverlap(t *testing.T) {
 }
 
 func productionFixtureTime() time.Time {
-	return time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+	return time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
 }
 
 func Test1EmbeddedBundleParsesSuccessfully(t *testing.T) {
@@ -365,8 +366,16 @@ func Test1EmbeddedBundleParsesSuccessfully(t *testing.T) {
 	if b.Version != 1 {
 		t.Fatalf("unexpected version: %d", b.Version)
 	}
-	if b.RootKeyID != "tubo-bootstrap-root-2026-01" {
-		t.Fatalf("unexpected root key ID: %s", b.RootKeyID)
+	if b.RootKeyID != "tubo-bootstrap-root-2026-02" || len(roots) != 1 {
+		t.Fatalf("unexpected root key ID or pin count: %s, %d", b.RootKeyID, len(roots))
+	}
+	const relay = "12D3KooWM2hGwzrJYGyjUwtzrzLZuPWAmjiG8JeNM5YYJNPeHLME"
+	want := []string{"/dns4/relay.tubo.click/tcp/4001/p2p/" + relay, "/ip4/172.232.189.160/tcp/4001/p2p/" + relay}
+	if b.PeerID != relay || !slices.Equal(b.Addresses, want) {
+		t.Fatal("unexpected relay identity or addresses after bootstrap renewal")
+	}
+	if !b.NotBefore.Equal(time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)) || b.NotAfter.Sub(b.NotBefore) != 180*24*time.Hour {
+		t.Fatalf("unexpected bootstrap window: %s to %s", b.NotBefore, b.NotAfter)
 	}
 }
 
@@ -466,7 +475,7 @@ func Test9AuthorityRoleRootFailsClosed(t *testing.T) {
 func Test10ExpiredFailsClosed(t *testing.T) {
 	raw := MustProductionBundle()
 	roots := ProductionRoots()
-	after := time.Date(2027, 6, 1, 0, 0, 0, 0, time.UTC)
+	after := time.Date(2027, 6, 28, 0, 0, 0, 0, time.UTC)
 	if _, err := ParseVerify(raw, roots, after); !errors.Is(err, ErrExpired) {
 		t.Fatalf("expired bundle accepted: %v", err)
 	}

@@ -19,7 +19,7 @@
 - Updated Go to 1.26.12, go-libp2p to v0.49.0 and Pion DTLS v3 to v3.1.16; added `make audit` and release provenance attestations.
 - New macOS/Linux process fingerprints do not persist command arguments. If process identity cannot be checked, lifecycle commands preserve the run. Stop old processes before upgrading; historical rows and backups are not sanitized. Protocol 2.1 and schema 14 are unchanged.
 - Installation fails before extraction if the default checksum verification cannot complete; inherited `TUBO_VERIFY_CHECKSUM=0` no longer disables it. Updated HTTP quickstart, isolated integration cleanup and production receiving-boundary tests.
-- The existing public bootstrap still expires on 2027-02-23 at 00:00 UTC. Release builds require more than 30 days remaining; this change does not rotate production trust.
+- Replaced the embedded bootstrap signing pin and signed bundle without changing relay identity, addresses or wire format. The replacement expires on 2027-06-28 at 00:00 UTC. **Upgrade both clients before 2027-02-23 at 00:00 UTC** for uninterrupted zero-config resolution: v0.13.0 does not update its embedded trust automatically.
 
 ## [v0.13.0] — first architecture-driven release
 
