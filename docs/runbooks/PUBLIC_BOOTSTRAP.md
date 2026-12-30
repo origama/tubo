@@ -6,7 +6,14 @@ The public client bootstrap and the relay's operational private key have differe
 
 Run `tubo doctor --bootstrap-only --json` with a build that supports it. This reads the embedded bundle, not the user's database, local overlay or the network. Require one `bootstrap` check and a verified `expires_at`. A warning with a timestamp means 60 days or less remain. No timestamp means verification failed: check the clock, then obtain a verified, current release. Never change the clock to accept expired trust material.
 
-The v0.13.0 bundle expires **2027-02-23 00:00 UTC**, exclusive. Its single-use signing root cannot be reused. New release builds with this gate require **more than 30 days** remaining, so the current bundle stops qualifying at **2027-01-24 00:00 UTC**. Clients already installed do not acquire new roots automatically. This deadline concerns zero-config resolution, not the lifetime of an already-open Session.
+New release builds require **more than 30 days** remaining. All boundaries below are at 00:00 UTC. The two bundles overlap for 55 days, but each executable trusts only its own pin.
+
+| Distribution | Root | Valid from | Stops qualifying for release | Expires (exclusive) |
+|---|---|---|---|---|
+| v0.13.0 | `tubo-bootstrap-root-2026-01` (single use) | 2026-08-27 | 2027-01-24 | 2027-02-23 |
+| Replacement candidate | `tubo-bootstrap-root-2026-02` | 2026-12-30 | 2027-05-29 | 2027-06-28 |
+
+Expiry affects zero-config resolution, not the lifetime of an already-open Session. Existing installations do not update automatically. Ship and verify both ends before the old bundle expires. The replacement's Ed25519 public key fingerprint (SHA-256 of DER SubjectPublicKeyInfo) is `b745746a6463d88855bee9dee4da25d5a6f30323c4e4a64cda531825e444a432`. The signed bundle SHA-256 is `86e21ad08d55b392db8e2d8b3d7f70b3ebb6f05240de3de8f6864d87c9147083`. Compare with the independently retained operator record.
 
 For an offline rehearsal, run `go test ./internal/reachability/bundle -run TestOfflineBootstrapRotationOverlap`. Ephemeral test roots and one test PeerID exercise overlapping validity windows, mutual rejection of unpinned roots and old-client expiry at the exact boundary. This neither signs nor deploys a production replacement.
 
@@ -15,7 +22,7 @@ For an independent-update experiment, see the [offline bootstrap rotation lab](.
 ## Prepare replacement trust material
 
 1. Obtain operator approval and independently confirm the expected relay identity and public addresses. A listening TCP port is not identity evidence. Confirm recovery procedures for the existing host key on isolated infrastructure.
-2. Use a new offline, dedicated bootstrap signing root under the approved key-ceremony policy. Do not generate or store private material in the repository, CI, logs, shell history or support artifacts. The release inputs are the pinned public root, its distinct ID and role, and the signed public bundle only. No runtime root download or fallback.
+2. The `-01` private key was destroyed. For `-02` renewals, verify the encrypted backup on a separate physical medium and check the recovered public fingerprint against an independent record. Keep the passphrase separate. Prefer an isolated offline signing environment; an encrypted file or two copies on one disk do not establish offline custody or independent recovery. If compromise is suspected, stop signing and replace the pin with a new root and unique ID through a trusted distribution. Never use private material in the repository, CI, logs, shell history or support artifacts. Release inputs: pinned public key, ID, role and signed public bundle only. No runtime download or fallback.
 3. Review `internal/reachability/bundle/bootstrap_production.go` and `production_bundle.bin` together. Verify the expected PeerID, addresses, version, signing role and overlapping validity. Update fixture dates and boundary tests with the reviewed material. Run `make verify-local` and `make audit`. Verify the new binary offline before the rollout.
 4. With separate authorization, test an authenticated reservation and HTTP sharing on clean isolated clients, old/new in both directions during overlap. Check renewal, restart, denial after revocation and retained relay identity. Distribute verified binaries early and tell owners and recipients to upgrade. An expired previous build is not a safe rollback.
 
