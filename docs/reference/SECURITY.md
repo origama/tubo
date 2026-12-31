@@ -14,6 +14,8 @@ Public infrastructure provides reachability, never ambient authorization.
 
 Exact invites are secrets until redeemed. Use `--token-stdin` with a private pipe; never export an invite to the environment, enable shell tracing or forward raw `share` output to logs. `--token` remains an explicit compatibility path with local process-list exposure. New run and sync-holder fingerprints omit argv and environment; [legacy rows and backups](STATE.md) may still contain arguments. This does not remove the need for private state directories.
 
+Removing a consumer ingress does not destroy or revoke its accepted identity. `attach` and `pipe create` reject the `connect-pip_` name prefix before provisioning keys. This prevents newly created publishers from sharing a retained recipient key, and hence its derived Pipe ID, with a previous resource. It does not rename legacy definitions. Revoke access on the owner before retiring or replacing a Service.
+
 `doctor --bootstrap-only` runs the same signed bundle verification as the runtime, without testing connectivity. A managed relay can require its existing operational key with `--expect-peer-id`. Preserving this identity does not extend bundle validity. See the [bootstrap release checklist](../runbooks/PUBLIC_BOOTSTRAP.md) and [installer verification](../testing/INSTALLER.md). The installer verifies archive integrity by default; publisher provenance must be checked separately.
 
 ### Durable accepted remote-Pipe binding (schema 12, Journey A durable)
@@ -142,6 +144,8 @@ Do not claim immediate revocation without such a check.
 Removed from the A0 path (issue #39). The session-resume machinery (`/tubo/tunnel-resume/2.1`, `session-resume-v1`, `ResumeOffer`, memory-only `resume_secret`) was a prototype surface with documented defects and a live attack surface; the fail-closed quarantine removes it from the A0 data plane. No production code generates, persists, logs, or negotiates a resume secret or proof on the A0 path; an unsolicited resume stream has no handler and is reset. Session-resume/carrier-replacement correctness is deferred post-A0 debt (#32).
 
 ## Private overlay
+
+`relay --listen` requests only the specified listener, not an additional wildcard QUIC socket. Public operation requires omitting `--swarm-key`; an explicit empty value is an input error, not permission to disable transport isolation. Validating an advertised address does not authenticate a peer or test the advertised path.
 
 A swarm PSK provides transport isolation but is a shared secret, not identity or authorization. Compromise requires rotation. Application grants remain mandatory.
 

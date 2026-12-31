@@ -249,7 +249,12 @@ CreatedAt/UpdatedAt
 
 It deliberately does **not** hold the AccessLease and does **not** reference a
 local ingress Pipe: the same accepted remote Pipe stays usable regardless of
-which future ingress is attached to it. `exact_lease_cache` holds the current
+which future ingress is attached to it. The recipient key at
+`secrets/pipes/connect-<remote-pipe-id>.key` can also be the local Pipe's
+owner key, even for a friendly name. `rm` checks the binding in the idle
+Pipe deletion transaction and preserves that key. Deleting a local ingress
+is not a way to forget an accepted identity or revoke a relationship.
+`exact_lease_cache` holds the current
 short-lived AccessLease keyed by remote PipeID; expiry fails closed
 (`ErrNotFound`) and the row is deleted, so an expired cache simply causes
 reacquisition through the durable binding. The cache is never the source of

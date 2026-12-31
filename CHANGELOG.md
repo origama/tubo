@@ -1,8 +1,23 @@
 # Changelog
 
-**Historical prototype changelog:** Entries below describe preserved `prototype-v2-final` implementation cycle. Future A0–A4 direction is [`docs/implementation/ROADMAP.md`](docs/implementation/ROADMAP.md); do not read historical feature status as target architecture or compatibility promise.
+Entries before v0.13.0 describe the historical prototype. See the [roadmap](docs/implementation/ROADMAP.md) for the architecture and current product gates.
 
 ## [Unreleased]
+
+## [v0.14.0-rc.1] — exact HTTP sharing (prerelease)
+
+**Compatibility:** Protocol 2.1 and schema 14 unchanged from v0.13.0. This is an opt-in candidate for macOS and Linux, not a stable release. Stop old runtimes with their matching binary and back up the private home before upgrading. Never manage runs concurrently with both versions. For rollback, stop the RC and restore the previous binary and pre-upgrade backup; v0.13.0 zero-config resolution expires on 2027-02-23 UTC. Upgrade both ends before that deadline. Older clients may show a reset instead of a denial.
+
+**Qualification:** Local CLI and integration tests cover this line. The previous 24-hour distributed soak was on `01fdaab`, not this RC. First-time user trials, independent key recovery and real launchd login/reboot remain unverified. See the [CLI matrix](docs/testing/CLI_RELEASE.md).
+
+### Fixed
+
+- Removing a local ingress now preserves the accepted recipient key. `connect --remote` can recreate the ingress without a new invite. This cannot restore keys deleted by earlier builds. `attach` and `pipe create` reserve `connect-pip_` to prevent owner/recipient key collisions.
+- Relay binds only the requested listener. A busy TCP port, invalid advertised address or explicitly empty swarm key option cannot silently produce a ready relay.
+- CLI rejects missing/ambiguous connect credentials, empty typed options, duplicate global options, invalid scope filters, unsupported local Service passthrough and ignored publication flags on local ingress. `rm --force` is Pipe-only. Quiet errors omit hints. Following a log no longer skips lines appended while the tail is printed.
+- macOS supervision validates the requested Scope before installation and distinguishes a degraded process from a ready runtime. Failed rollback retains registration and plist when a registered job cannot be unloaded. Tests use a simulated manager, not a real login session.
+
+### Changed
 
 - Stage releases as drafts and verify all four archives and the checksum manifest before publication. Prereleases stay out of `latest`; reruns no longer replace published assets.
 - Preserve terminal Pipe-open denials on the wire instead of immediately resetting the stream. This prevents a revoked open from appearing as a generic stream reset when the denial was successfully written.
@@ -14,6 +29,8 @@
 - Concurrent first opens of the same `TUBO_HOME` now retry transient SQLite contention while enabling WAL, before starting migrations. Persistent locks still fail startup. No schema change.
 - Local Pipe views report the last observed stream path for this run, not the bootstrap route. Historical `relayed` values are unreliable. `top` distinguishes unavailable network samples from zero peers; a live degraded run is no longer replaced on start.
 - `connect --local 127.0.0.1:0 -d` reports the allocated address. `inspect` distinguishes the bound listener from its persisted definition.
+
+### Added
 
 - Added `--token-stdin` for exact `accept`, `connect` and `revoke invite`, offline `doctor --bootstrap-only`, and `relay --expect-peer-id` for managed relays. Full-invite revocation now verifies the signed owner binding and requires the owner’s local Pipe.
 - Updated Go to 1.26.12, go-libp2p to v0.49.0 and Pion DTLS v3 to v3.1.16; added `make audit` and release provenance attestations.

@@ -172,6 +172,12 @@ func (a App) Run(ctx context.Context, args []string) error {
 	}
 	err = a.dispatch(ctx, state, spec, f)
 	if err != nil {
+		if a.Quiet {
+			if Hint(err) != "" {
+				return errors.New(err.Error())
+			}
+			return err
+		}
 		// Attach a deterministic next-action hint unless the error already
 		// carries one (handlers set concrete ones where the ref is known).
 		if _, ok := asCliError(err); !ok {
@@ -540,7 +546,7 @@ func (a App) emitConnect(jsonOutput bool, result usecase.ConnectExactResult, run
 			return err
 		}
 	} else {
-		if _, err := fmt.Fprintf(a.Out, "%s created (local listen: %s)\n", result.PipeRef.String(), local); err != nil {
+		if _, err := fmt.Fprintf(a.Out, "%s (local listen: %s)\n", result.PipeRef.String(), local); err != nil {
 			return err
 		}
 	}
@@ -626,9 +632,6 @@ func (a App) accept(ctx context.Context, state *store.Store, f flags) error {
 // binding) and runs a local ingress Pipe.
 func (a App) connect(ctx context.Context, state *store.Store, f flags) error {
 	token, remote := f.values["token"], f.values["remote"]
-	if token != "" && remote != "" {
-		return errors.New("invalid_input: connect requires exactly one of --token-stdin, --token or --remote; see 'tubo connect --help'")
-	}
 	if !validHostPort(f.values["local"], true) {
 		return errors.New("invalid_input: --local requires host:port (0-65535); use 127.0.0.1:0 for a free loopback port")
 	}
@@ -729,36 +732,29 @@ func (a App) pipeCreate(ctx context.Context, state *store.Store, f flags) error 
 	if ingressRaw != "tubo" && (!local || !validHostPort(listen, true)) {
 		return errors.New("invalid_input: --ingress requires tubo or local://host:port (0-65535)")
 	}
-	ref, err := domain.NewRef(domain.KindPipe, f.args[0])
+	ref, err := usecase.ManualPipeRef(f.args[0])
 	if err != nil {
 		return err
 	}
-	ownerPath := state.SecretPath("pipes", ref.Name+".key")
-	owner, err := loadOrGeneratePrivate(ownerPath)
-	if err != nil {
-		return err
-	}
-	now := time.Now().UTC()
-	spec := domain.PipeSpec{Ref: ref, PipeID: authority.PipeID(owner.Public().(ed25519.PublicKey)), Target: target, Visibility: domain.VisibilityPrivate, Access: domain.AccessInviteOnly, CreatedAt: now, UpdatedAt: now}
-	if existing, existingKey, _, existingErr := state.Pipe(ctx, ref.String()); existingErr == nil {
-		spec.PipeID = existing.PipeID
-		spec.CreatedAt = existing.CreatedAt
-		spec.UpdatedAt = existing.UpdatedAt
-		ownerPath = existingKey
-	} else if !errors.Is(existingErr, domain.ErrNotFound) {
-		return existingErr
-	}
-	grant := ""
-	if ingressRaw == "tubo" {
-		scopeRaw, err := f.required("scope")
-		if err != nil {
-			return err
+	// Validate the whole definition before creating an owner key or asking
+	// an authority for a grant. Local ingress has no publication policy.
+	spec := domain.PipeSpec{Ref: ref, Target: target}
+	scopeRaw := f.values["scope"]
+	if local {
+		if target.Kind != domain.KindPipe {
+			return errors.New("invalid_input: local ingress requires a Pipe target; use 'tubo attach' to publish a Service endpoint")
 		}
-		scope, err := parseScope(scopeRaw)
-		if err != nil {
-			return err
+		if scopeRaw != "" || f.values["visibility"] != "" || f.values["access"] != "" {
+			return errors.New("invalid_input: --scope, --visibility and --access require --ingress tubo")
 		}
-		spec.Scope = scope
+		spec.Ingress = domain.PipeIngress{Kind: domain.IngressLocal, Listen: listen}
+		spec.Visibility = domain.VisibilityPrivate
+		spec.Access = domain.AccessMembers
+	} else {
+		spec.Scope, err = parseScope(scopeRaw)
+		if err != nil {
+			return errors.New("invalid_input: --ingress tubo requires --scope cluster/namespace")
+		}
 		spec.Ingress = domain.PipeIngress{Kind: domain.IngressTubo, Protocol: "raw"}
 		spec.Visibility = domain.Visibility(f.values["visibility"])
 		if spec.Visibility == "" {
@@ -768,13 +764,35 @@ func (a App) pipeCreate(ctx context.Context, state *store.Store, f flags) error 
 		if spec.Access == "" {
 			spec.Access = domain.AccessInviteOnly
 		}
+	}
+	if err := spec.Validate(); err != nil {
+		return fmt.Errorf("invalid_input: %w", err)
+	}
+	ownerPath := state.SecretPath("pipes", ref.Name+".key")
+	owner, err := loadOrGeneratePrivate(ownerPath)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	spec.PipeID = authority.PipeID(owner.Public().(ed25519.PublicKey))
+	spec.CreatedAt, spec.UpdatedAt = now, now
+	if existing, existingKey, _, existingErr := state.Pipe(ctx, ref.String()); existingErr == nil {
+		spec.PipeID = existing.PipeID
+		spec.CreatedAt = existing.CreatedAt
+		spec.UpdatedAt = existing.UpdatedAt
+		ownerPath = existingKey
+	} else if !errors.Is(existingErr, domain.ErrNotFound) {
+		return existingErr
+	}
+	grant := ""
+	if spec.Scope != nil {
 		scopeState, scopeErr := state.Scope(ctx, scopeRaw)
 		if scopeErr == nil {
 			authorityPrivate, err := authority.ReadPrivate(scopeState.AuthorityKeyFile)
 			if err != nil {
 				return err
 			}
-			publish, err := authority.NewToken("pipe.publish", *scope, authority.PublicString(owner.Public().(ed25519.PublicKey)), spec.PipeID, 30*24*time.Hour)
+			publish, err := authority.NewToken("pipe.publish", *spec.Scope, authority.PublicString(owner.Public().(ed25519.PublicKey)), spec.PipeID, 30*24*time.Hour)
 			if err != nil {
 				return err
 			}
@@ -802,10 +820,6 @@ func (a App) pipeCreate(ctx context.Context, state *store.Store, f flags) error 
 		} else {
 			return scopeErr
 		}
-	} else {
-		spec.Ingress = domain.PipeIngress{Kind: domain.IngressLocal, Listen: listen}
-		spec.Visibility = domain.VisibilityPrivate
-		spec.Access = domain.AccessMembers
 	}
 	created, err := state.PutPipe(ctx, spec, ownerPath, grant)
 	if err != nil {
@@ -971,7 +985,7 @@ func (a App) scopeJoin(ctx context.Context, state *store.Store, f flags) error {
 
 func (a App) authorityStart(ctx context.Context, state *store.Store, f flags) error {
 	if f.bools["detach"] {
-		return errors.New("invalid_input: detached authority start is not supported; use 'tubo supervise install authority/<cluster>'")
+		return errors.New("invalid_input: detached authority start is not supported; on macOS use 'tubo supervise install authority/<cluster> --scope <cluster/namespace>'")
 	}
 	ref := "authority/" + f.args[0]
 	if err := reserveForeground(ctx, state, ref, "authority"); err != nil {

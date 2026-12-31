@@ -9,7 +9,8 @@
 #   (renewal through the durable binding). Host B restarted cleanly with the
 #   same TUBO_HOME and NO invite -> access reacquired. Owner (Host A) runtime
 #   restarted -> accepted authoritative state survives -> traffic still works.
-#   Owner revokes pipe access -> next legitimate lease acquisition is denied;
+#   Host B removes the live ingress and reconnects on a new listener without
+#   another invite. Owner revokes pipe access -> next lease acquisition denied;
 #   no new target connection, application endpoint unreachable.
 #
 # Lease TTL is shortened via the documented TUBO_EXACT_LEASE_TTL facility (no
@@ -190,16 +191,44 @@ sleep 4   # let Host B's cached 3s lease expire so the next open must renew
 if ! probe; then echo "FAIL: access after owner runtime restart" >&2; cat "$HOST_B/logs/"*.log 2>/dev/null | tail -20 >&2; exit 1; fi
 echo "OK: owner restart preserved the accepted relationship; renewal succeeded"
 
+echo "=== 7b. remove live ingress, reconnect from the binding without an invite ==="
+env TUBO_HOME="$HOST_B" "$T" rm pipe/west --force --json >/dev/null
+wait_stopped pipe/west
+if env TUBO_HOME="$HOST_B" "$T" inspect pipe/west --json >/dev/null 2>&1; then
+  echo "FAIL: rm left the west definition" >&2; exit 1
+fi
+# The retained identity must be unavailable to manual key provisioning.
+if env TUBO_HOME="$HOST_B" "$T" pipe create "connect-$PIPE_ID" --target pipe/pip_other --ingress local://127.0.0.1:0 >/dev/null 2>"$WORK/collision.err" || ! grep -q 'reserved' "$WORK/collision.err"; then
+  echo "FAIL: recipient key name not protected after removal" >&2; exit 1
+fi
+sleep 4   # the fresh connect must renew, not rely on the cached lease
+if ! OUTPUT="$(env TUBO_HOME="$HOST_B" TUBO_LOG_LEVEL=info "$T" connect --remote "$PIPE_ID" --local 127.0.0.1:0 --name west -d --json 2>"$WORK/reconnect.err")"; then
+  echo "FAIL: connect --remote after rm" >&2
+  if grep -q 'no accepted recipient identity' "$WORK/reconnect.err"; then
+    echo "FAIL: accepted recipient identity lost" >&2
+  fi
+  exit 1
+fi
+CLIENT_PORT="$(printf '%s' "$OUTPUT" | python3 -c '
+import json, sys
+run = json.load(sys.stdin)
+host, port = run["local"].rsplit(":", 1)
+assert run["ref"] == "pipe/west" and host == "127.0.0.1" and int(port) > 0
+print(int(port))')"
+if ! probe; then echo "FAIL: traffic after rm and reconnect" >&2; exit 1; fi
+echo "OK: fresh ingress renewed access after rm without another invite"
+
 echo "=== 8. revocation: renewal denied, no new connection, endpoint unreachable ==="
+DENIED_BEFORE="$(grep -c 'renewal_failed' "$HOST_B/logs/"*.log || true)"
 env TUBO_HOME="$HOST_A" "$T" revoke pipe-access "$PIPE_ID" --json >/dev/null
 sleep 4   # cross the current lease fence
 if probe; then
   echo "FAIL: revoked pipe still reachable" >&2
   exit 1
 fi
-if ! grep -q 'server denied\|renewal_failed\|authorization' "$HOST_B/logs/"*.log 2>/dev/null; then
-  # Even if the denial text differs, the application endpoint must be dead.
-  echo "WARN: no denial string in Host B logs; endpoint dead (probe failed), acceptable" >&2
+DENIED_AFTER="$(grep -c 'renewal_failed' "$HOST_B/logs/"*.log || true)"
+if [[ "$DENIED_AFTER" -le "$DENIED_BEFORE" ]]; then
+  echo "FAIL: no new renewal denial on reconnected ingress" >&2; exit 1
 fi
 echo "OK: revocation denied renewal; no new Pipe open; endpoint unreachable"
 
@@ -289,4 +318,4 @@ stop_pipe "$HOST_B" pipe/west
 stop_pipe "$HOST_A" pipe/origin
 
 echo ""
-echo "[integration] Journey A durable binding PASS (expiry + restart + owner restart + revoke + re-authorize + multi-invite determinism)"
+echo "[integration] Journey A durable binding PASS (expiry + restart + owner restart + rm/reconnect + revoke + re-authorize + multi-invite determinism)"

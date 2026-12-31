@@ -502,7 +502,7 @@ func TestEmitConnectShapes(t *testing.T) {
 	if err := app.emitConnect(false, result, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := out.String(), "pipe/west created (local listen: 127.0.0.1:5555)\n"; got != want {
+	if got, want := out.String(), "pipe/west (local listen: 127.0.0.1:5555)\n"; got != want {
 		t.Fatalf("human = %q, want %q", got, want)
 	}
 	out.Reset()

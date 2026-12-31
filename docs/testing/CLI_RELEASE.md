@@ -6,7 +6,7 @@ Status: **local qualification, not production release approval**. Target: exact 
 
 From the checkout run `make verify-local`, `go vet ./...`, `go mod verify` and `make audit`. The tests build disposable binaries, use private state and loopback fixtures, and never require a real service manager. The advisory scan uses the Go vulnerability database. Run on macOS and Linux. Do not point test tools at an existing installation. Do not enable shell tracing or retain credentials.
 
-`tests/contracts/cli-public.py` walks the help menu, compares `help <path>` with `<path> --help`, rejects an unknown flag for each command and fails if the public inventory changes. There are 37 executable public paths and 11 groups. Neither parser checks nor the hidden `_run-pipe` entry count as end-user behavioral coverage.
+`tests/contracts/cli-public.py` walks the help menu, compares `help <path>` with `<path> --help`, rejects an unknown flag for each command, checks malformed and duplicate input for each advertised command flag, verifies obsolete flags fail, and fails if the public inventory changes. These are parser checks, not proof of every valid combination. There are 37 executable public paths and 11 groups. The current help lists 82 active command/option pairs (the same spelling on two commands counts twice) and four obsolete pairs. Global flags are separate. Neither parser checks nor the hidden `_run-pipe` entry count as end-user behavioral coverage.
 
 | Public commands | Behavioral evidence | What it proves |
 |---|---|---|
@@ -18,6 +18,16 @@ From the checkout run `make verify-local`, `go vet ./...`, `go mod verify` and `
 | `top`, `logs`, `watch pipes` | `cli-runtime.py`, `cli-scope.sh` | Runtime metrics, real log tail and follow during HTTP traffic, local and verified remote added events, interruptible streaming output. |
 | `scope create`, `scope invite`, `scope join`, `scope use`, `get scopes`, `authority start` | `cli-scope.sh`, `internal/cli/scope_join_stdin_test.go` | Local authority, viewer joining via stdin, current Scope selection, pinned namespace and issuer, discovery and denied viewer revocation. A separate nonmember reaches the scoped publication over exact TCP and is denied after revocation by ref and ID. Not scoped-lease remote-open qualification. |
 | `supervise install`, `supervise status`, `supervise uninstall` | `TestSuperviseLifecycle` | CLI dispatch against **simulated** launchctl with temporary HOME/PATH on Darwin; unsupported-platform behavior on Linux. No real launchd service or reboot/relogin proof ([#4](https://github.com/origama/tubo/issues/4)). |
+
+The durable HTTP test also removes a live recipient ingress, waits past lease expiry, reconnects through the same accepted binding without an invite, sends HTTP traffic on a freshly allocated listener and verifies renewal denial after revocation. The scope of this test is local; it does not extend previous distributed soak evidence to a different build.
+
+`TestFollowDoesNotSkipAppendsWhilePrintingTail` appends during initial terminal output. `TestInvalidOptionsBeforeState` places a file at the state path so invalid requests must fail before opening state. Relay tests exercise explicit loopback TCP (including private transport), QUIC, occupied ports and invalid advertised addresses. A valid advertised address is not evidence of public reachability.
+
+### Boundaries of the CLI evidence
+
+- Use `--token-stdin` for real invitations. The legacy `--token` and positional revocation paths can be exercised with a synthetic invite in an in-memory `App.Run` argument slice, not a process argument. This does not make real argv secret.
+- `pipe create` policy readback is not a scoped lease test. For a manual local ingress, use the accepted remote Pipe ID. A friendly name or a discovered record alone cannot establish a remote binding. A Scope invitation can be minted for another namespace in the same cluster even when that namespace is not currently served. Match `authority start --scope` and `scope invite` explicitly.
+- In a fake launchd test, the only directory on PATH must contain the fake `launchctl`; both HOME and TUBO_HOME must be disposable. Include bootstrap rejection, degraded state and failed bootout followed by retry. Never exercise real login services as part of local qualification.
 
 The shortened-lease HTTP test upgrades a request to the fixture's byte echo endpoint. One stream must echo then terminate at the short lease fence. A separate request must obtain fresh access. This is not a production-duration soak, live session renewal, or a WebSocket implementation test.
 

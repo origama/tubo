@@ -11,6 +11,21 @@ import (
 	"github.com/origama/tubo/internal/domain"
 )
 
+// ManualPipeRef validates names for attach and pipe create, which provision
+// owner keys by name. Never let them open a durable recipient key as an owner
+// key: recreating a publisher could otherwise inherit the old Pipe's grants.
+// ConnectExact uses recipientRefFor and can still select its default name.
+func ManualPipeRef(name string) (domain.Ref, error) {
+	ref, err := domain.NewRef(domain.KindPipe, name)
+	if err != nil {
+		return domain.Ref{}, fmt.Errorf("invalid_input: %w", err)
+	}
+	if strings.HasPrefix(ref.Name, "connect-pip_") {
+		return domain.Ref{}, errors.New("invalid_input: connect-pip_ is reserved for recipient identities; choose another name")
+	}
+	return ref, nil
+}
+
 // Attach creates a durable Service definition and a Scope-less owned Pipe
 // targeting it (Journey A). It never starts a runtime: 8A defines the
 // composition; 8B wires StartPipe.
@@ -34,6 +49,10 @@ func (u UseCases) Attach(ctx context.Context, in AttachInput) (AttachResult, err
 	if strings.TrimSpace(in.Name) == "" || strings.TrimSpace(in.Target) == "" {
 		return AttachResult{}, errors.New("invalid_input: attach requires name and target")
 	}
+	pipeRef, err := ManualPipeRef(in.Name)
+	if err != nil {
+		return AttachResult{}, err
+	}
 	service, err := serviceSpecFromTarget(in.Name, in.Target)
 	if err != nil {
 		return AttachResult{}, fmt.Errorf("invalid_input: %w", err)
@@ -43,10 +62,6 @@ func (u UseCases) Attach(ctx context.Context, in AttachInput) (AttachResult, err
 	created, err := u.Services.Upsert(ctx, service)
 	if err != nil {
 		return AttachResult{}, persistenceError("service", err)
-	}
-	pipeRef, err := domain.NewRef(domain.KindPipe, in.Name)
-	if err != nil {
-		return AttachResult{}, fmt.Errorf("invalid_input: %w", err)
 	}
 	// Step 2: Pipe owner identity. Deterministic path per ref; create-or-load.
 	owner, ownerKeyFile, err := u.ownerKey(pipeRef)

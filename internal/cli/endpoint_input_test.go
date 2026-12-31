@@ -67,7 +67,7 @@ func TestLocalIngressAcceptsValidListeners(t *testing.T) {
 			state, ctx := openPipeViewState(t)
 			var output bytes.Buffer
 			app := App{Out: &output, Err: &output}
-			if err := app.runCommandForTest(t, ctx, state, []string{"pipe", "create", "web", "--target", "service/web", "--ingress", "local://" + addr}); err != nil {
+			if err := app.runCommandForTest(t, ctx, state, []string{"pipe", "create", "web", "--target", "pipe/pip_remote", "--ingress", "local://" + addr}); err != nil {
 				t.Fatal(err)
 			}
 			pipes, err := state.Pipes(ctx)

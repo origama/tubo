@@ -129,11 +129,16 @@ func parseCommand(spec *commandSpec, args []string) (flags, error) {
 		seenBools[fs.name] = true
 		f.bools[fs.name] = true
 	}
-	if err := enforceRequired(spec, f); err != nil {
+	if err := validateValues(spec, f); err != nil {
 		return flags{}, err
 	}
-	if pin, present := f.values["expect-peer-id"]; present && pin == "" {
-		return flags{}, fmt.Errorf("invalid_input: --expect-peer-id requires a non-empty peer ID")
+	if spec.id() == "logs" && f.bools["json"] && f.bools["follow"] {
+		return flags{}, fmt.Errorf("invalid_input: --json cannot be combined with -f/--follow; 'watch pipes --json' provides NDJSON instead")
+	}
+	if (spec.id() == "get pipes" || spec.id() == "watch pipes") && f.values["scope"] != "" {
+		if _, err := parseScope(f.values["scope"]); err != nil {
+			return flags{}, fmt.Errorf("invalid_input: --scope requires cluster/namespace")
+		}
 	}
 	// Validate alternate credential sources before reading stdin or opening state.
 	if f.bools["token-stdin"] {
@@ -148,6 +153,8 @@ func parseCommand(spec *commandSpec, args []string) (flags, error) {
 			}
 			return f, nil
 		}
+	} else if spec.id() == "connect" && (f.values["token"] == "") == (f.values["remote"] == "") {
+		return flags{}, fmt.Errorf("invalid_input: connect requires exactly one of --token-stdin, --token or --remote; see 'tubo connect --help'")
 	} else if (spec.id() == "accept" || spec.id() == "scope join") && f.values["token"] == "" {
 		return flags{}, fmt.Errorf("invalid_input: %s: --token is required unless using --token-stdin; see 'tubo %s --help'", spec.id(), spec.id())
 	}
@@ -170,16 +177,16 @@ func parseCommandGroup(spec *commandSpec, args []string) (flags, error) {
 	return flags{}, fmt.Errorf("invalid_input: %s requires a subcommand; see '%s --help'", spec.id(), spec.id())
 }
 
-// enforceRequired checks that every required value flag is present and
-// non-empty (--name= is rejected rather than silently accepted).
-func enforceRequired(spec *commandSpec, f flags) error {
-	for i := range spec.flags {
-		fs := &spec.flags[i]
-		if !fs.required {
-			continue
-		}
-		if value, ok := f.values[fs.name]; !ok || value == "" {
+// An explicit empty option is not omission (notably --swarm-key= would
+// otherwise select a public relay). An empty peer note clears the note.
+func validateValues(spec *commandSpec, f flags) error {
+	for _, fs := range spec.flags {
+		value, present := f.values[fs.name]
+		if fs.required && value == "" {
 			return fmt.Errorf("invalid_input: %s: --%s is required; see '%s --help'", spec.id(), fs.name, spec.id())
+		}
+		if present && value == "" && fs.name != "note" {
+			return fmt.Errorf("invalid_input: %s: --%s requires a non-empty value", spec.id(), fs.name)
 		}
 	}
 	return nil
