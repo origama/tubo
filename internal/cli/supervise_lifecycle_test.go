@@ -120,6 +120,28 @@ fi
 			t.Fatalf("expected no plist: %v", err)
 		}
 	}
+	// Invalid scopes must fail before looking up resources or calling launchctl.
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"missing scope", []string{"authority/solar"}, "--scope is required"},
+		{"malformed scope", []string{"authority/solar", "--scope", "solar"}, "cluster/namespace"},
+		{"wrong cluster", []string{"authority/solar", "--scope", "other/default"}, "does not match"},
+		{"pipe scope", []string{"pipe/absent", "--scope", "solar/default"}, "--scope"},
+		{"empty pipe scope", []string{"pipe/absent", "--scope="}, "--scope"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out, stderr bytes.Buffer
+			app := App{Out: &out, Err: &stderr}
+			err := app.Run(ctx, append([]string{"supervise", "install", "--json"}, tc.args...))
+			if err == nil || !strings.HasPrefix(err.Error(), "invalid_input:") || !strings.Contains(err.Error(), tc.want) || out.Len() != 0 {
+				t.Fatalf("want invalid_input with %q and no stdout, got %v, %q", tc.want, err, out.String())
+			}
+		})
+	}
+	checkCalls("")
 	if runtime.GOOS != "darwin" {
 		run("install", "unsupported: launchd supervision requires macOS", nil)
 		checkRemoved()
@@ -139,13 +161,14 @@ fi
 	t.Setenv("FAKE_LAUNCHCTL_FAIL", "bootstrap")
 	run("install", "synthetic bootstrap failure", nil)
 	checkRemoved()
-	checkCalls(bootstrap + bootout)
+	// A rejected bootstrap does not prove ownership of an existing job.
+	checkCalls(bootstrap)
 
 	// Simulate readiness only after registration. Use this test's own process
 	// identity; no child service, signal, or lookup of an unrelated PID.
 	t.Setenv("FAKE_LAUNCHCTL_FAIL", "")
 	ready := store.Run{PrimaryRef: ref, Kind: "pipe", PID: os.Getpid(), Source: "launchd", Status: "ready"}
-	installWithSyntheticRun(t, state, ready, func() {
+	installWithSyntheticRun(t, state, ready, nil, func() {
 		run("install", "", map[string]any{"status": "ready", "pid": float64(ready.PID), "label": label})
 	})
 	for _, path := range []string{unit, filepath.Join(data, "logs", "pipe-demo.log")} {
@@ -168,6 +191,20 @@ fi
 
 	checkCalls(bootout + printJob)
 
+	// A live degraded run is neither ready for install nor a crash loop.
+	degraded := ready
+	degraded.Status = "degraded"
+	if err := state.PutRun(ctx, degraded); err != nil {
+		t.Fatal(err)
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	if _, err := waitSupervisorReady(waitCtx, state, ref); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("expected readiness to keep waiting for degraded run, got %v", err)
+	}
+	run("status", "", map[string]any{"status": "degraded", "runtime_status": "degraded", "manager_status": "loaded"})
+	checkCalls(printJob)
+
 	// A mismatched generation must not count as ready or block removal.
 	ready.ProcessIdentity = "stale"
 	if err := state.PutRun(ctx, ready); err != nil {
@@ -181,9 +218,38 @@ fi
 		t.Fatalf("stale run not removed: %v", err)
 	}
 	checkCalls(printJob + bootout)
+
+	// Cancel readiness only after the degraded run is registered. Failed
+	// bootout means KeepAlive may still own the job; uninstall must be retryable.
+	t.Setenv("FAKE_LAUNCHCTL_FAIL", "bootout")
+	installCtx, cancelInstall := context.WithCancel(ctx)
+	defer cancelInstall()
+	installWithSyntheticRun(t, state, degraded, cancelInstall, func() {
+		var out, stderr bytes.Buffer
+		app := App{Out: &out, Err: &stderr}
+		err := app.Run(installCtx, []string{"supervise", "install", ref, "--json"})
+		if !errors.Is(err, context.Canceled) || out.Len() != 0 ||
+			!strings.Contains(err.Error(), "synthetic bootout failure") ||
+			!strings.Contains(err.Error(), "supervise uninstall "+ref) {
+			t.Errorf("missing rollback failure or retry guidance: %v, stdout=%q", err, out.String())
+		}
+	})
+	checkCalls(bootstrap + bootout)
+	if _, err := os.Lstat(unit); err != nil {
+		t.Errorf("lost plist after failed rollback: %v", err)
+	}
+	run("status", "", map[string]any{"status": "degraded", "label": label, "unit_path": unit})
+	degraded.ProcessIdentity = "stale"
+	if err := state.PutRun(ctx, degraded); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_LAUNCHCTL_FAIL", "")
+	run("uninstall", "", map[string]any{"status": "removed"})
+	checkRemoved()
+	checkCalls(printJob + bootout)
 }
 
-func installWithSyntheticRun(t *testing.T, state *store.Store, ready store.Run, install func()) {
+func installWithSyntheticRun(t *testing.T, state *store.Store, synthetic store.Run, afterRun, install func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
@@ -200,15 +266,17 @@ func installWithSyntheticRun(t *testing.T, state *store.Store, ready store.Run, 
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				_, err := state.Supervisor(ctx, ready.PrimaryRef)
+				_, err := state.Supervisor(ctx, synthetic.PrimaryRef)
 				if errors.Is(err, domain.ErrNotFound) {
 					continue
 				}
 				if err == nil {
-					err = state.PutRun(ctx, ready)
+					err = state.PutRun(ctx, synthetic)
 				}
 				if err != nil {
 					t.Error(err)
+				} else if afterRun != nil {
+					afterRun()
 				}
 				return
 			}

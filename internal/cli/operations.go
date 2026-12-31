@@ -29,27 +29,37 @@ import (
 // and returns the remaining args plus parsed values.
 func extractGlobalFlags(args []string) ([]string, bool, int, string, error) {
 	quiet, verbosity, level := false, 0, ""
+	levelSet := false
 	clean := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
 		case arg == "--quiet" || arg == "-q":
+			if quiet {
+				return nil, false, 0, "", errors.New("invalid_input: duplicate flag --quiet")
+			}
 			quiet = true
 		case len(arg) >= 2 && arg[0] == '-' && strings.Trim(arg[1:], "v") == "":
 			verbosity += len(arg) - 1
-		case strings.HasPrefix(arg, "--log-level="):
-			level = strings.TrimPrefix(arg, "--log-level=")
-		case arg == "--log-level":
-			if i+1 >= len(args) {
-				return nil, false, 0, "", errors.New("invalid_input: --log-level requires value")
+		case arg == "--log-level" || strings.HasPrefix(arg, "--log-level="):
+			if levelSet {
+				return nil, false, 0, "", errors.New("invalid_input: duplicate flag --log-level")
 			}
-			i++
-			level = args[i]
+			levelSet = true
+			if arg == "--log-level" {
+				if i+1 >= len(args) {
+					return nil, false, 0, "", errors.New("invalid_input: --log-level requires value")
+				}
+				i++
+				level = args[i]
+			} else {
+				level = strings.TrimPrefix(arg, "--log-level=")
+			}
 		default:
 			clean = append(clean, arg)
 		}
 	}
-	if level != "" {
+	if levelSet {
 		switch level {
 		case "error", "warn", "info", "debug", "trace":
 		default:
@@ -580,15 +590,9 @@ func resourceLogPath(state *store.Store, raw string) (string, error) {
 	return filepath.Join(state.Home(), "logs", strings.ReplaceAll(ref.String(), "/", "-")+".log"), nil
 }
 
-func readTail(path string, count int) ([]string, error) {
-	if count < 0 || count > 10000 {
-		return nil, errors.New("invalid_input: tail must be between 0 and 10000")
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
+// Leave the descriptor at the end of this snapshot. Follow must continue
+// there, including writes that arrive while the initial tail is printed.
+func readTail(file *os.File, count int) ([]string, error) {
 	info, err := file.Stat()
 	if err != nil {
 		return nil, err
@@ -600,7 +604,7 @@ func readTail(path string, count int) ([]string, error) {
 	if _, err := file.Seek(start, io.SeekStart); err != nil {
 		return nil, err
 	}
-	scanner := bufio.NewScanner(file)
+	scanner := bufio.NewScanner(io.LimitReader(file, info.Size()-start))
 	scanner.Buffer(make([]byte, 64*1024), 1<<20)
 	lines := []string{}
 	for scanner.Scan() {
@@ -624,7 +628,10 @@ func (a App) logs(ctx context.Context, state *store.Store, f flags) error {
 			return fmt.Errorf("invalid_input: --tail: %w", err)
 		}
 	}
-	lines, err := readTail(path, tail)
+	if tail < 0 || tail > 10000 {
+		return errors.New("invalid_input: tail must be between 0 and 10000")
+	}
+	file, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			hint := "foreground runtimes log to their terminal; check 'tubo ps'"
@@ -635,10 +642,10 @@ func (a App) logs(ctx context.Context, state *store.Store, f flags) error {
 		}
 		return fmt.Errorf("invalid_input: cannot read log for %s: %v", f.args[0], err)
 	}
-	if f.bools["follow"] {
-		if f.bools["json"] {
-			return errors.New("invalid_input: --json cannot be combined with -f/--follow; 'watch pipes --json' provides NDJSON instead")
-		}
+	defer file.Close()
+	lines, err := readTail(file, tail)
+	if err != nil {
+		return fmt.Errorf("invalid_input: cannot read log for %s: %v", f.args[0], err)
 	}
 	if f.bools["json"] {
 		return json.NewEncoder(a.Out).Encode(map[string]any{"ref": f.args[0], "lines": lines})
@@ -648,14 +655,6 @@ func (a App) logs(ctx context.Context, state *store.Store, f flags) error {
 	}
 	if !f.bools["follow"] {
 		return nil
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	if _, err := file.Seek(0, io.SeekEnd); err != nil {
-		return err
 	}
 	reader := bufio.NewReader(file)
 	ticker := time.NewTicker(200 * time.Millisecond)
@@ -898,6 +897,9 @@ func (a App) remove(ctx context.Context, state *store.Store, f flags) error {
 		return a.emit(f.bools["json"], map[string]any{"ref": ref.String(), "status": "removed"}, ref.String()+" removed")
 	}
 	if ref.Kind == domain.KindService {
+		if f.bools["force"] {
+			return errors.New("invalid_input: rm --force only applies to a Pipe; use 'tubo rm service/<name>'")
+		}
 		if err := state.DeleteService(ctx, ref.String()); err != nil {
 			return err
 		}

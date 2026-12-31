@@ -58,6 +58,62 @@ func TestStoreRemotePipeBindingSurvivesReopen(t *testing.T) {
 	}
 }
 
+func TestDeleteIdlePipeKeepsBoundRecipientKeyOnly(t *testing.T) {
+	t.Setenv("TUBO_HOME", t.TempDir())
+	ctx := context.Background()
+	state, err := Open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer state.Close()
+	binding := testBinding("pip_remote")
+	if err := state.PutRemotePipeBinding(ctx, binding); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, keyName string
+		ingress       domain.PipeIngress
+		target        domain.Ref
+		keep          bool
+	}{
+		{
+			name: "west", keyName: "connect-pip_remote.key", keep: true,
+			ingress: domain.PipeIngress{Kind: domain.IngressLocal, Listen: "127.0.0.1:0"},
+			target:  domain.Ref{Kind: domain.KindPipe, Name: binding.RemotePipeID},
+		},
+		{
+			name: "connect-pip_other", keyName: "connect-pip_other.key",
+			ingress: domain.PipeIngress{Kind: domain.IngressTubo},
+			target:  domain.Ref{Kind: domain.KindService, Name: "origin"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := domain.PipeSpec{
+				Ref:        domain.Ref{Kind: domain.KindPipe, Name: tc.name},
+				PipeID:     "pip_" + tc.name,
+				Ingress:    tc.ingress,
+				Target:     tc.target,
+				Visibility: domain.VisibilityPrivate,
+				Access:     domain.AccessInviteOnly,
+			}
+			key := state.SecretPath("pipes", tc.keyName)
+			if _, err := state.PutPipe(ctx, spec, key, ""); err != nil {
+				t.Fatal(err)
+			}
+			cleanup, err := state.DeleteIdlePipe(ctx, spec.Ref.String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.keep && cleanup != "" {
+				t.Fatal("recipient key returned for cleanup")
+			}
+			if !tc.keep && cleanup != key {
+				t.Fatal("publisher key not returned for cleanup")
+			}
+		})
+	}
+}
+
 func TestStoreRemotePipeBindingFailsClosedOnCorrupt(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("TUBO_HOME", home)

@@ -25,12 +25,12 @@ Tubo's CLI is organized into three command families plus infrastructure:
 | --- | --- |
 | `tubo get <collection>` | compact inventory tables (`pipes`, `services`, `scopes`, `peers`, `overlays`) |
 | `tubo inspect <resource>` | labeled detail for one resource |
-| `tubo start <pipe-ref>` | start a Pipe runtime (foreground, or `-d` detached) |
+| `tubo start <pipe-ref>` | start a Pipe runtime (foreground, or `-d` detached; `--json` requires `-d`) |
 | `tubo stop <ref>` | stop a running runtime |
 | `tubo restart <pipe-ref>` | restart a Pipe runtime detached |
 | `tubo rm <ref>` | remove a Service or Pipe (with `--force` for a running Pipe) |
-| `tubo rm --stale` | clean stale runs only; do not combine with a ref or `--force` |
-| `tubo logs <ref>` | show runtime logs (`--tail N`, `-f`) |
+| `tubo rm --stale` | clean stopped or stale unsupervised run records, not definitions; do not combine with a ref or `--force` |
+| `tubo logs <ref>` | show runtime logs (`--tail N`, 0–10000; `-f`/`--follow` and `--json` are mutually exclusive) |
 | `tubo ps` | compact lifecycle/runtime overview |
 | `tubo top` | live runtime and network metrics (`--once`, `--interval`) |
 | `tubo watch pipes` | stream verified Pipe projection events |
@@ -41,18 +41,19 @@ Tubo's CLI is organized into three command families plus infrastructure:
 | Command | Purpose |
 | --- | --- |
 | `tubo service create <name> --target <url>` | define a local Service |
-| `tubo pipe create <name> --ingress <kind> --target <ref>` | define a Pipe |
-| `tubo scope create|invite|join|use ...` | Scope administration |
-| `tubo peers alias <peer-id> --name <label>` | label a peer |
-| `tubo config validate|print` | configuration checks |
-| `tubo supervise install|status|uninstall <ref>` | launchd supervision |
+| `tubo pipe create <name> --ingress tubo --scope <cluster/namespace> --target <ref>` | define a scoped publication |
+| `tubo pipe create <name> --ingress local://host:port --target pipe/<id>` | define a local ingress; not a Service passthrough or a way to obtain access |
+| `tubo scope create\|invite\|join\|use ...` | Scope administration |
+| `tubo peers alias <peer-id> --name <label> [--note <text>]` | label a peer |
+| `tubo config validate\|print` | configuration checks |
+| `tubo supervise install\|status\|uninstall <ref>` | launchd supervision (macOS only); authority install requires `--scope cluster/namespace`, Pipe install rejects it |
 
 **Infrastructure** — deliberately distinct verbs, not resource operations:
 
 | Command | Purpose |
 | --- | --- |
 | `tubo join overlay --relay <multiaddr> --swarm-key <file>` | configure overlay reachability |
-| `tubo relay --listen <addr> --public-addr <addr> [--expect-peer-id <id>]` | run a relay in the foreground; pin the canonical PeerID on managed relays to require an existing matching key before listening, never auto-provision a replacement |
+| `tubo relay --listen <addr> --public-addr <addr> [--expect-peer-id <id>] [--swarm-key <file>]` | run a relay in the foreground; pin the canonical PeerID on managed relays to require an existing matching key before listening, never auto-provision a replacement |
 | `tubo authority start <cluster> --scope <scope>` | run a Scope authority in the foreground |
 | `tubo revoke invite --token-stdin` | revoke an exact invite using the full token from stdin, before or after redemption; no fallback to a scoped JTI |
 | `tubo revoke <type> <id>` | revoke invites, Pipe access or scoped publish grants. `revoke invite` accepts a JTI or the full exact invite token and resolves the invite family deterministically: an invite redeemed through the exact path revokes as `exact.invite` under its exact Pipe ID (obsolete exact invites included), and a full token argument revokes the still-UNREDEEMED exact invite by its decoded JTI and Pipe audience; any other invite revokes as the legacy scoped `share.invite` in the current Scope. `pipe-access` revocation advances the exact epoch: a fresh share+accept at the new epoch re-authorizes |
@@ -64,6 +65,7 @@ Tubo's CLI is organized into three command families plus infrastructure:
 - `attach` and `service create` accept `http://host:port`, `https://host:port`, `tcp://host:port` or `unix:///absolute/path`. Specify a nonzero port even for HTTP(S). A byte tunnel shares the whole endpoint: URL credentials, non-root paths, queries and fragments are rejected. These checks apply to new inputs, not old definitions.
 - `connect --local` and `pipe create --ingress local://…` require a host and port. Zero selects an ephemeral port. Prefer `127.0.0.1:0`; wildcard addresses expose the listener beyond loopback. Validation is syntactic, not a DNS lookup or bind test. An occupied listener can still fail after acceptance; free the port and start the saved Pipe, not another redemption.
 - `join overlay` validates the relay address, key format, private permissions and reachability mode before replacing the overlay. `config validate` is offline, not proof of relay availability. No overlay is required for public exact sharing. `scope use` requires overlay configuration. `scope join --token-stdin` reads one private membership invite with the same framing as `accept`; `--token` remains visible in argv. A join cannot replace an owned Scope, an existing issuer or a namespace secret. Only trust invites received through an authenticated channel.
+- `relay --listen` binds the specified transport, without an additional wildcard QUIC listener. `--public-addr` is the advertised host and transport with a nonzero port (no wildcard, circuit or `/p2p` suffix). Syntax checks cannot prove reachability. Omit `--swarm-key` for a public relay; an explicitly empty key path fails. For an overlay, `--force-reachability private` (default) requests private reachability, while `public` leaves detection to libp2p; neither forces a particular session path or removes the swarm key.
 - `relay` and `authority start` are foreground commands. They do not implement JSON snapshots: use `inspect relay/default --json` or `inspect authority/<cluster> --json` from a second terminal. Previously ignored `--json` is now rejected instead of silently blocking.
 - `revoke pipe-access` and `revoke pipe-publish` require the local publishing Pipe's ref or ID. `pipe-access` fences exact access under the Pipe ID, even on a scoped publication. `pipe-publish` fences a stale publish grant at restart, requires a co-located Scope authority and does not take a running publisher offline. Remote publisher revocation returns `unsupported`. `revoke session` returns `unsupported`: a persisted row cannot terminate an already established stream. To remove exact access, revoke Pipe access on the publisher; to also end live streams, stop that Pipe. This affects **all** its recipients.
 
@@ -108,7 +110,8 @@ Tubo's CLI is organized into three command families plus infrastructure:
   interpreted as the name `--json`.
 * **Extra or missing positionals fail clearly** with the offending argument.
 * **Duplicate flags are rejected** for both value and boolean flags
-  (`--json --json`, `-d -d`, `-d --detach` all fail).
+  (`--json --json`, `-d -d`, `-d --detach` all fail). Verbosity is additive.
+  Explicit empty option values are rejected except `--note=` to clear a peer note.
 * **Obsolete flags fail with a replacement hint**: `--live` is rejected with
   `invalid_input: --live is obsolete; use --refresh`.
 * **Global flags** (`-q`/`--quiet`, `-v/-vv/-vvv`, `--log-level <level>`)
@@ -152,7 +155,7 @@ stderr = progress, warnings, hints, diagnostics
   actions (`share it: tubo share pipe/origin`) go to stderr.
 * `--json` prints **exactly one parseable JSON value** to stdout; stderr stays
   clean for normal listing commands.
-* `watch --json` is the explicit exception: it emits NDJSON (one JSON object
+* `watch pipes --json` is the explicit exception: it emits NDJSON (one JSON object
   per event).
 * Detached child output is redirected to per-resource log files and never
   leaks into structured stdout.
@@ -208,13 +211,17 @@ On the recipient, `ready` reports local listener readiness; verify traffic with 
 `connect` accepts an optional friendly `--name`; without it the local Pipe
 uses the canonical deterministic name derived from the remote Pipe ID
 (`connect-<pipe_id>`, bounded to 63 chars), so lifecycle commands stay stable
-across reconnects. The recipient identity key (and therefore the derived
+across reconnects. `attach` and `pipe create` reserve the `connect-pip_`
+prefix so a publisher cannot inherit a recipient identity. This does not
+restrict the automatic name assigned by `connect`.
+The recipient identity key (and therefore the derived
 local Pipe ID) is canonical per remote Pipe ID, never per name. Reconnects
 to the same remote therefore resolve one durable local Pipe definition, and
 an existing definition is reusable only when every relevant durable semantic
-matches the request. All conflict checks run BEFORE the one-time invite is
-redeemed (#76): a rejected `connect --token` never consumes the bootstrap
-credential, never dials, and never writes a durable binding.
+matches the request. Definition conflicts are checked before redemption (#76),
+so that conflict does not consume the invite. Relay setup and recipient key
+provisioning can already have happened. Later startup failures, including
+an occupied port, can happen **after** successful acceptance.
 
 * same name, same remote, same local listener — compatible reuse;
 * reconnect without `--name` on the same local listener — the existing
@@ -231,15 +238,18 @@ credential, never dials, and never writes a durable binding.
 * an existing non-local-ingress or differently-owned Pipe under the
   requested ref — `conflict` (incompatible shape/identity).
 
-The compatibility check is resolved before any durable write; it never
-surfaces as a storage uniqueness failure, and `connect` never performs an
-implicit mutation, rebind, or rename. For a fixed port, connect output
+`connect` does not implicitly rename or rebind an existing definition. To
+change the name or listener, stop and remove the recipient Pipe, then use
+`connect --remote <pipe-id>` with the new options in the same `TUBO_HOME`.
+Removal preserves the accepted identity; it does not revoke access. A key
+already deleted by an earlier build cannot be recovered by upgrading.
+For a fixed port, connect output
 (human `local listen` and JSON `local`) reports the effective persisted listener.
 Use `--local 127.0.0.1:0 -d` to have the OS pick a free loopback port. Detached
 connect then prints the bound address, not `:0`. The definition still contains
 `:0` (also in `inspect --json` → `ingress.listen`), so a restart may use a
 different port. Check `tubo inspect pipe/west` → `Listen` (`listen` in JSON)
-or `tubo ps` → `ADDRESS` before making a request. Foreground `created` output
+or `tubo ps` → `ADDRESS` before making a request. Foreground output
 precedes binding and reports only the definition.
 
 ## Resource lifecycle vs operation result
@@ -329,7 +339,7 @@ sessions) without changing what human users see.
   SESS, LAST PATH, ADDRESS. It shows run state, not an application health probe.
 * **`top`** — live runtime/network metrics: adds APP RX/TX, NET RX/TX,
   RX/s, TX/s, PEERS, CONNS, refreshed every second (`--interval 1s`,
-  `--once` for a single snapshot). `--json` emits `observed_at` plus items.
+  `--once` for a single snapshot). `--json` also exits after one snapshot with `observed_at` plus items.
 
 For local Pipes in `ps`, `top`, `get pipes` and `inspect`, path means the
 most recently opened Session recorded for this run, **not** an active stream
@@ -376,13 +386,23 @@ Neither a connected peer nor an open Session proves an HTTP response.
   and rename rules.
 * `service create` / `pipe create` – durable definitions; the Pipe needs
   `start` (or `attach`/`connect -d`) to run. Recreating identical definitions
-  reports `reused`; conflicts fail.
-* `authority start` – foreground only; detached authority launch is provided
-  by supervision (`tubo supervise install authority/<cluster> --scope ...`).
+  reports `reused`; conflicts fail. A definition is not a connectivity test.
+  `--scope`, `--visibility` and `--access` apply only to `tubo` ingress.
+  Neither a discovered Pipe nor an access policy supplies a lease. For P0
+  use `attach`, `share` and `connect` for an authorized HTTP path.
+* `authority start` – foreground only; detached authority launch on macOS uses
+  supervision (`tubo supervise install authority/<cluster> --scope <cluster/namespace>`).
+  One authority runtime serves one namespace. Use the same Scope for `scope invite`:
+  the ready address is looked up by cluster, so minting an invite alone does not
+  prove the authority is serving the requested namespace.
   `-d` is rejected with that hint.
 * `supervise install` (macOS) writes a user-owned launchd plist under
   `~/Library/LaunchAgents`, bootstraps the exact label, waits for a
-  `source=launchd` ready run, and registers it transactionally. `uninstall`
+  `source=launchd` ready run, and registers it transactionally. A live degraded
+  runtime does not satisfy readiness; `supervise status` reports `degraded`.
+  If readiness fails and launchd refuses to unload a registered job, the
+  registry and plist remain available for a later `supervise uninstall`.
+  Real reboot/relogin behavior has not been qualified. `uninstall`
   boots out the exact label, waits for the recorded process identity to exit,
   then removes registry and plist. `stop`, `restart` and `rm` reject a
   supervised resource; uninstall/disable supervision first.
@@ -461,8 +481,9 @@ network view, not a synchronized roster. Peer aliases are operator-only
 metadata, never authorization input.
 
 `config validate` and `config print` present the static overlay
-configuration. `config print` masks secret paths (`<configured>`); JSON and
-YAML forms never expose key paths, tokens, or private addresses.
+configuration. `config print` masks the key path (`<configured>`), not the
+configured relay addresses. Both JSON and YAML can contain private network
+addresses. Review output before sharing it.
 `get scopes --json` and `inspect scope/<scope> --json` expose a `sync`
 projection (owner_ref, lease_expires_at, last_success, next_retry,
 error_class) but never fencing tokens, process identity, membership material,

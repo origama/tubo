@@ -64,11 +64,31 @@ with tempfile.TemporaryDirectory() as work:
             public.add(command)
     expected = set.union(*scenarios.values())
     assert public == expected, ("unmapped", public - expected, "not advertised", expected - public)
+    flags = obsolete = 0
     for command in sorted(public):
         args = command.split()
         usage = run(*args, "--help")
         assert usage == run("help", *args) and "Usage:" in usage and "tubo " + command in usage, command
         assert "unknown flag" in run(*args, "--unknown-option", fails=True), command
+        # Check every advertised flag against the real parser without reaching
+        # dispatch. Never send a credential or a valid launchd operation.
+        options = re.findall(r"^  (--[a-z-]+)( <value>)? +(.+)$", usage, re.MULTILINE)
+        assert options, command
+        for flag, takes_value, desc in options:
+            if desc.startswith("obsolete;"):
+                assert "obsolete" in run(*args, flag, fails=True), (command, flag)
+                obsolete += 1
+                continue
+            flags += 1
+            if takes_value:
+                assert "requires a value" in run(*args, flag, fails=True), (command, flag)
+                duplicate = [flag + "=test", flag, "test"]
+            else:
+                assert "expects true or false" in run(*args, flag + "=bad", fails=True), (command, flag)
+                alias = re.search(r"\(also (-[a-z])\)", desc)
+                duplicate = [flag + "=false", alias[1] if alias else flag]
+            assert "duplicate flag" in run(*args, *duplicate, fails=True), (command, flag)
+    print(f"[contract] {flags} flags: malformed and duplicate inputs PASS; {obsolete} obsolete rejected")
     assert not home.exists(), "help or invalid flag unexpectedly initialized state"
     print(f"[contract] {len(public)} public commands, {groups} groups: help and invalid flags PASS")
     assert json.loads(run("doctor", "--bootstrap-only", "--json"))["checks"][0]["name"] == "bootstrap"
@@ -80,9 +100,14 @@ with tempfile.TemporaryDirectory() as work:
                  ("watch", "pipes", "--interval", "1ms"), ("top", "--once", "--interval", "1ms")]:
         error = run(*args, fails=True)
         assert str(home) not in error, args
+    assert "Try:" not in run("stop", "pipe/missing", "--quiet", fails=True)
+    assert "Try:" in run("stop", "pipe/missing", fails=True)
     assert json.loads(run("rm", "--stale", "--json")) == {"removed": [], "count": 0}
     assert json.loads(run("ps", "--json"))["items"] == []
     print("[contract] clean installation and operational errors PASS")
+    run("service", "create", "keep", "--target", "http://127.0.0.1:8000")
+    assert "--force" in run("rm", "service/keep", "--force", fails=True)
+    assert json.loads(run("get", "services", "--json"))["items"][0]["ref"] == "service/keep"
 
     # Never replace an existing secret, follow a symlink, or chmod a user's
     # output directory. Check behavior with disposable synthetic files only.

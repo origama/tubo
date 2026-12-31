@@ -4,10 +4,41 @@ package relayaddr
 import (
 	"errors"
 	"fmt"
+	"net"
+	"regexp"
+	"strings"
 
 	"github.com/libp2p/go-libp2p/core/peer"
 	ma "github.com/multiformats/go-multiaddr"
 )
+
+var dnsLabel = regexp.MustCompile(`^[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?$`)
+
+// ParsePublic accepts a bare advertised transport. The relay supplies its own
+// peer ID. Loopback and private destinations are valid for local overlays.
+func ParsePublic(address string) (ma.Multiaddr, error) {
+	addr, err := ma.NewMultiaddr(address)
+	if err != nil || !dialTransport(addr) {
+		return nil, errors.New("expected host and supported transport with nonzero port, without /p2p or circuit")
+	}
+	host := strings.TrimSuffix(addr[0].Value(), ".")
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.IsUnspecified() || ip.IsMulticast() {
+			return nil, errors.New("expected a unicast relay address, not a wildcard or multicast IP")
+		}
+	} else {
+		// Multiaddr DNS components accept arbitrary nonempty text.
+		if len(host) > 253 {
+			return nil, errors.New("relay hostname too long")
+		}
+		for label := range strings.SplitSeq(host, ".") {
+			if !dnsLabel.MatchString(label) {
+				return nil, errors.New("invalid relay hostname")
+			}
+		}
+	}
+	return addr, nil
+}
 
 // Parse requires a transport and one terminal relay peer, not a circuit.
 func Parse(address string) (*peer.AddrInfo, error) {

@@ -37,21 +37,24 @@ func launchdPlanFor(state *store.Store, executable string, ref domain.Ref, scope
 	args := []string{executable}
 	switch ref.Kind {
 	case domain.KindPipe:
+		if scope != "" {
+			return launchdPlan{}, errors.New("invalid_input: --scope is only valid for authority supervision")
+		}
 		args = append(args, "_run-pipe", ref.String())
 	case domain.KindAuthority:
 		if scope == "" {
-			return launchdPlan{}, errors.New("--scope is required for authority supervision")
+			return launchdPlan{}, errors.New("invalid_input: --scope is required for authority supervision")
 		}
 		parsed, err := parseScope(scope)
 		if err != nil {
-			return launchdPlan{}, err
+			return launchdPlan{}, errors.New("invalid_input: --scope must be cluster/namespace")
 		}
 		if parsed.Cluster != ref.Name {
-			return launchdPlan{}, fmt.Errorf("authority %s does not match scope %s", ref, scope)
+			return launchdPlan{}, fmt.Errorf("invalid_input: %s does not match scope %s", ref, scope)
 		}
 		args = append(args, "authority", "start", ref.Name, "--scope", scope)
 	default:
-		return launchdPlan{}, errors.New("supervision supports pipe/<name> or authority/<cluster>")
+		return launchdPlan{}, errors.New("invalid_input: supervision supports pipe/<name> or authority/<cluster>")
 	}
 	userHome, err := os.UserHomeDir()
 	if err != nil {
@@ -144,9 +147,16 @@ func supervisorAllowsCurrentSource(ctx context.Context, state *store.Store, ref 
 	return fmt.Errorf("conflict: %s is %s-supervised; use tubo supervise uninstall %s", ref, supervisor.Manager, ref)
 }
 
-func supervisorRunHealthy(run store.Run, source string) bool {
+func supervisorRunActive(run store.Run, source string) bool {
+	if run.Source != source || (run.Status != "ready" && run.Status != "degraded") {
+		return false
+	}
 	live, err := runProcessLive(run)
-	return err == nil && live && run.Source == source && (run.Status == "ready" || run.Status == "degraded")
+	return err == nil && live
+}
+
+func supervisorRunHealthy(run store.Run, source string) bool {
+	return run.Status == "ready" && supervisorRunActive(run, source)
 }
 
 func waitSupervisorReady(ctx context.Context, state *store.Store, ref string) (store.Run, error) {
@@ -170,7 +180,18 @@ func (a App) superviseInstall(ctx context.Context, state *store.Store, f flags) 
 	if err != nil {
 		return err
 	}
-	scope := f.values["scope"]
+	scope, supplied := f.values["scope"]
+	if supplied && scope == "" {
+		return errors.New("invalid_input: --scope requires a non-empty cluster/namespace")
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	plan, err := launchdPlanFor(state, executable, ref, scope)
+	if err != nil {
+		return err
+	}
 	jsonOutput := f.bools["json"]
 	if goruntime.GOOS != "darwin" {
 		return errors.New("unsupported: launchd supervision requires macOS")
@@ -179,12 +200,10 @@ func (a App) superviseInstall(ctx context.Context, state *store.Store, f flags) 
 		if _, _, _, err := state.Pipe(ctx, ref.String()); err != nil {
 			return err
 		}
-	} else if ref.Kind == domain.KindAuthority {
+	} else {
 		if _, err := state.Scope(ctx, scope); err != nil {
 			return err
 		}
-	} else {
-		return errors.New("invalid_input: supervision supports pipe/<name> or authority/<cluster>")
 	}
 	if _, err := state.Supervisor(ctx, ref.String()); err == nil {
 		return fmt.Errorf("conflict: %s already has a supervisor", ref)
@@ -203,14 +222,6 @@ func (a App) superviseInstall(ctx context.Context, state *store.Store, f flags) 
 			return err
 		}
 	} else if !errors.Is(err, domain.ErrNotFound) {
-		return err
-	}
-	executable, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	plan, err := launchdPlanFor(state, executable, ref, scope)
-	if err != nil {
 		return err
 	}
 	if _, err := os.Lstat(plan.UnitPath); err == nil {
@@ -248,25 +259,33 @@ func (a App) superviseInstall(ctx context.Context, state *store.Store, f flags) 
 		_ = os.Remove(plan.UnitPath)
 		return err
 	}
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = launchctlBootout(plan.Label)
-			_ = state.DeleteSupervisor(context.Background(), ref.String())
-			_ = os.Remove(plan.UnitPath)
-		}
-	}()
 	if err := launchctl("bootstrap", launchdDomain(), plan.UnitPath); err != nil {
-		return err
+		// A rejected bootstrap may mean another job already owns this label.
+		return errors.Join(err, os.Remove(plan.UnitPath))
 	}
-	if err := state.PutSupervisor(ctx, store.Supervisor{PrimaryRef: ref.String(), Manager: "launchd", Label: plan.Label, UnitPath: plan.UnitPath}); err != nil {
-		return fmt.Errorf("persistence_failed: supervisor registry: %w", err)
+	// Once bootstrapped, keep the job manageable even if install is canceled.
+	registryCtx := context.WithoutCancel(ctx)
+	rollback := func(cause error, registered bool) error {
+		if err := launchctlBootout(plan.Label); err != nil {
+			if registered {
+				return fmt.Errorf("%w; rollback failed: %w; supervisor and plist retained; retry 'tubo supervise uninstall %s'", cause, err, ref)
+			}
+			return fmt.Errorf("%w; rollback failed: %w; unregistered job may still be loaded; plist retained at %s", cause, err, plan.UnitPath)
+		}
+		if registered {
+			if err := state.DeleteSupervisor(registryCtx, ref.String()); err != nil {
+				return fmt.Errorf("%w; persistence_failed: supervisor rollback: %w", cause, err)
+			}
+		}
+		return errors.Join(cause, os.Remove(plan.UnitPath))
+	}
+	if err := state.PutSupervisor(registryCtx, store.Supervisor{PrimaryRef: ref.String(), Manager: "launchd", Label: plan.Label, UnitPath: plan.UnitPath}); err != nil {
+		return rollback(fmt.Errorf("persistence_failed: supervisor registry: %w", err), false)
 	}
 	run, err := waitSupervisorReady(ctx, state, ref.String())
 	if err != nil {
-		return err
+		return rollback(err, true)
 	}
-	cleanup = false
 	return a.emit(jsonOutput, map[string]any{"ref": ref.String(), "manager": "launchd", "label": plan.Label, "status": "ready", "pid": run.PID}, ref.String()+" launchd ready")
 }
 
@@ -289,10 +308,9 @@ func (a App) superviseStatus(ctx context.Context, state *store.Store, f flags) e
 		}
 	}
 	run, runErr := state.Run(ctx, ref.String())
-	healthy := runErr == nil && supervisorRunHealthy(run, supervisor.Manager)
 	status := "not_loaded"
-	if loaded && healthy {
-		status = "ready"
+	if loaded && runErr == nil && supervisorRunActive(run, supervisor.Manager) {
+		status = run.Status
 	} else if loaded {
 		status = "crash_loop_suspected"
 	}

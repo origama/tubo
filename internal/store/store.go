@@ -667,6 +667,7 @@ func (s *Store) DeletePipe(ctx context.Context, ref string) (string, error) {
 
 // DeleteIdlePipe is the CLI lifecycle operation, unlike the definition-only
 // repository port. Do not remove a Pipe if a new start won after stop.
+// Return a key for cleanup only if no accepted binding still needs it.
 func (s *Store) DeleteIdlePipe(ctx context.Context, ref string) (string, error) {
 	return s.deletePipe(ctx, ref, true)
 }
@@ -691,6 +692,19 @@ func (s *Store) deletePipe(ctx context.Context, ref string, requireIdle bool) (s
 		}
 		if registered {
 			return "", fmt.Errorf("conflict: %s has a registered run", ref)
+		}
+		// ConnectExact reuses the accepted recipient key as owner_key_file,
+		// independent of the local Pipe name. A publisher can also have a
+		// connect-* name, so the filename alone is not proof of a binding.
+		if name, ok := strings.CutPrefix(filepath.Base(key), "connect-"); ok && strings.HasSuffix(name, ".key") {
+			remoteID := strings.TrimSuffix(name, ".key")
+			var bound bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM remote_pipe_bindings WHERE remote_pipe_id=?)`, remoteID).Scan(&bound); err != nil {
+				return "", err
+			}
+			if bound {
+				key = ""
+			}
 		}
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT ref,spec FROM pipes WHERE ref<>?`, ref)

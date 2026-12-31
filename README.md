@@ -62,7 +62,7 @@ Send only the invite printed by `share` to the intended recipient over a private
   curl http://127.0.0.1:9000/
 ```
 
-Check that the response matches A. `ready` on B means the local listener started, not that the remote application responded. In `tubo ps`, `LAST PATH` starts as `unknown`. After a request, `tubo inspect pipe/west` shows the last observed transport (`direct`, `relayed`, or `unknown`), not a live health check. If the request fails, check `tubo logs pipe/west` and `tubo ps` on both machines.
+Check that the response matches A. `ready` on B means the local listener started, not that the remote application responded. In `tubo ps`, `LAST PATH` starts as `unknown`. After a request, `tubo inspect pipe/west` shows the last observed transport (`direct`, `relayed`, or `unknown`), not a live health check. If the request fails, check `tubo logs pipe/origin` on A, `tubo logs pipe/west` on B, and `tubo ps` on both. Each command reads the current installation's `TUBO_HOME`, not every process on the machine.
 
 Need a free port? Use `--local 127.0.0.1:0 -d` instead of a fixed port. Use the printed `local listen` address for curl; after a restart check `Listen` in `tubo inspect pipe/west` again.
 

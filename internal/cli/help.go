@@ -27,7 +27,7 @@ func (a App) helpTop() {
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, "stdout carries the primary result; stderr carries progress,")
 	fmt.Fprintln(out, "warnings, and hints. --json emits exactly one JSON value on stdout")
-	fmt.Fprintln(out, "(watch --json emits NDJSON).")
+	fmt.Fprintln(out, "(watch pipes --json emits NDJSON).")
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, "Run 'tubo <command> --help' for command details.")
 }

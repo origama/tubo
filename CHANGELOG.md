@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+- Removing a local ingress now preserves the accepted recipient key. `connect --remote` can recreate the ingress without a new invite. This cannot restore keys deleted by earlier builds. `attach` and `pipe create` reserve `connect-pip_` to prevent owner/recipient key collisions.
+- Relay binds only the requested listener. A busy TCP port, invalid advertised address or explicitly empty swarm key option cannot silently produce a ready relay.
+- CLI rejects missing/ambiguous connect credentials, empty typed options, duplicate global options, invalid scope filters, unsupported local Service passthrough and ignored publication flags on local ingress. `rm --force` is Pipe-only. Quiet errors omit hints. Following a log no longer skips lines appended while the tail is printed.
+- macOS supervision validates the requested Scope before installation and distinguishes a degraded process from a ready runtime. Failed rollback retains registration and plist when a registered job cannot be unloaded. Tests use a simulated manager, not a real login session.
+
 - Stage releases as drafts and verify all four archives and the checksum manifest before publication. Prereleases stay out of `latest`; reruns no longer replace published assets.
 - Preserve terminal Pipe-open denials on the wire instead of immediately resetting the stream. This prevents a revoked open from appearing as a generic stream reset when the denial was successfully written.
 
