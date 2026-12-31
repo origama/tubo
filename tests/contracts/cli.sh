@@ -95,6 +95,7 @@ grep -F -- 'unknown flag --d' "$WORK_DIR/dlong.out" >/dev/null
 
 # ---- Version / keygen / overlay ----
 "$BIN" version --json >"$WORK_DIR/version.json"
+expected_version="$(tr -d '[:space:]' <"$ROOT_DIR/VERSION")"
 expected_protocol="$(tr -d '[:space:]' <"$ROOT_DIR/PROTOCOL_VERSION")"
 "$BIN" keygen swarm --out "$WORK_DIR/swarm.key" --json >/dev/null
 "$BIN" join overlay --relay /ip4/127.0.0.1/tcp/4001/p2p/12D3KooWSoLbunv7D2wE4QFsRAdZR8oqSD2ruhh18gPN1A9d3Rnv --swarm-key "$WORK_DIR/swarm.key" --json >/dev/null
@@ -106,10 +107,10 @@ expected_protocol="$(tr -d '[:space:]' <"$ROOT_DIR/PROTOCOL_VERSION")"
 "$BIN" pipe create local-echo --ingress local://127.0.0.1:18081 --target pipe/pip_remote --json >"$WORK_DIR/pipe-1.json"
 "$BIN" pipe create local-echo --ingress local://127.0.0.1:18081 --target pipe/pip_remote --json >"$WORK_DIR/pipe-2.json"
 
-python3 - "$WORK_DIR/version.json" "$WORK_DIR/service.json" "$WORK_DIR/pipe-1.json" "$WORK_DIR/pipe-2.json" "$expected_protocol" <<'PY'
+python3 - "$WORK_DIR/version.json" "$WORK_DIR/service.json" "$WORK_DIR/pipe-1.json" "$WORK_DIR/pipe-2.json" "$expected_protocol" "$expected_version" <<'PY'
 import json, sys
 version, service, first, second = [json.load(open(path, encoding="utf-8")) for path in sys.argv[1:5]]
-assert version["product_version"] == "0.13.0", version
+assert version["product_version"].removeprefix("v") == sys.argv[6] != "", version
 assert version["protocol_version"] == sys.argv[5] == "2.1", version
 assert service == {"ref": "service/echo", "status": "created"}, service
 assert first["id"] == second["id"], (first, second)

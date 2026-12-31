@@ -11,7 +11,7 @@ import (
 )
 
 var (
-	productVersion  = "0.13.0"
+	productVersion  = "0.14.0-rc.1"
 	protocolVersion = "2.1"
 	commitSHA       = "dev"
 	buildDate       = "unknown"

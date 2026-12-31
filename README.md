@@ -31,7 +31,7 @@ Pre-A0 implementation is permanently preserved as **prototype reference baseline
 
 ## Minimal use case (exact sharing)
 
-No overlay or account needed. Both `attach` and `connect` start their Pipe; `-d` returns the terminal once it is ready. **This example targets the development build.** The [v0.13.0 instructions](https://www.tubo.click/docs/getting-started.html) use `--token`; that release lacks `--token-stdin` and `doctor --bootstrap-only`.
+No overlay or account needed. Both `attach` and `connect` start their Pipe; `-d` returns the terminal once it is ready. **This example targets `v0.14.0-rc.1` (opt-in prerelease) or a build of this checkout.** Use the [release assets](https://github.com/origama/tubo/releases/tag/v0.14.0-rc.1) and [verification instructions](docs/testing/INSTALLER.md), or select `--version v0.14.0-rc.1` explicitly with the installer. The default installer follows stable releases. The [v0.13.0 instructions](https://www.tubo.click/docs/getting-started.html) use `--token`; that release lacks `--token-stdin` and `doctor --bootstrap-only`.
 
 To try this checkout on both machines with Go 1.26.12, without replacing your installation, run the following in Bash. Keep this terminal open for the remaining commands. Each `mktemp` creates a different identity, so reuse the same `TUBO_HOME` when reconnecting.
 
