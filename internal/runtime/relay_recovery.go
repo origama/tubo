@@ -42,14 +42,14 @@ func startRelayRecovery(ctx context.Context, state *store.Store, ref string, h h
 				if err := node.EnsureRelay(recoveryCtx, h, relay, false); err != nil {
 					setRunStatus(state, ref, "degraded")
 					if !degraded {
-						runtimeWarnf("degraded %s reason=relay_unavailable detail=%s", ref, safeLogError(err))
+						runtimeWarnf(ctx, "degraded %s reason=relay_unavailable detail=%s", ref, safeLogError(err))
 					}
 					degraded = true
 					continue
 				}
 				if degraded {
 					setRunStatus(state, ref, "ready")
-					runtimeInfof("recovered %s relay=%s", ref, relay.ID)
+					runtimeInfof(ctx, "recovered %s relay=%s", ref, relay.ID)
 					degraded = false
 				}
 			}

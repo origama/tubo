@@ -100,7 +100,7 @@ func (s *ExactRenewalClient) Renew(ctx context.Context, carrier usecase.Carrier,
 	if err != nil {
 		return zero, fmt.Errorf("exact_renewal: decode lease: %w", err)
 	}
-	runtimeInfof("exact lease renewed pipe=%s jti=%s expires=%s", req.PipeID, lease.JTI, lease.ExpiresAt.Format(time.RFC3339))
+	runtimeInfof(ctx, "exact lease renewed pipe=%s jti=%s expires=%s", req.PipeID, lease.JTI, lease.ExpiresAt.Format(time.RFC3339))
 	return lease, nil
 }
 

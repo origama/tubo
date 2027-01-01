@@ -36,13 +36,13 @@ func RunRelay(ctx context.Context, state *store.Store, listen, publicAddress, sw
 	if err := state.PutRun(ctx, run); err != nil {
 		return err
 	}
-	runtimeInfof("ready relay/default peer=%s", h.ID())
+	runtimeInfof(ctx, "ready relay/default peer=%s", h.ID())
 	stopTelemetry := startRuntimeTelemetry(ctx, state, "relay/default", h, bandwidth)
 	defer stopTelemetry()
 	defer func() {
 		run.Status = "stopped"
 		_ = state.PutRun(context.Background(), run)
-		runtimeInfof("stopped relay/default")
+		runtimeInfof(ctx, "stopped relay/default")
 	}()
 	return waitSignal(ctx)
 }

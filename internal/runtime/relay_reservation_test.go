@@ -42,7 +42,7 @@ func TestPublishedPipeLifecycleFailureToDegraded(t *testing.T) {
 	defer state.Close()
 	run := mustPutRun(t, state, "ready")
 
-	_, onFailure := publishedPipeLifecycle(state, run, "pipe/test", "relay-id", nil)
+	_, onFailure := publishedPipeLifecycle(ctx, state, run, "pipe/test", "relay-id", nil)
 	onFailure(errors.New("reserve relay circuit failed"))
 
 	if got := currentRunStatus(t, state); got != "degraded" {
@@ -65,7 +65,7 @@ func TestPublishedPipeLifecycleRecoveryToReady(t *testing.T) {
 	defer state.Close()
 	run := mustPutRun(t, state, "ready")
 
-	onReady, onFailure := publishedPipeLifecycle(state, run, "pipe/test", "relay-id", nil)
+	onReady, onFailure := publishedPipeLifecycle(ctx, state, run, "pipe/test", "relay-id", nil)
 	onFailure(errors.New("reserve relay circuit failed"))
 	if got := currentRunStatus(t, state); got != "degraded" {
 		t.Fatalf("expected degraded after failure, got %q", got)
@@ -89,7 +89,7 @@ func TestPublishedPipeLifecyclePublishFailureStaysDegraded(t *testing.T) {
 	defer state.Close()
 	run := mustPutRun(t, state, "ready")
 
-	onReady, _ := publishedPipeLifecycle(state, run, "pipe/test", "relay-id", func() error {
+	onReady, _ := publishedPipeLifecycle(ctx, state, run, "pipe/test", "relay-id", func() error {
 		return errors.New("publish grant expired")
 	})
 	onReady()
@@ -116,7 +116,7 @@ func TestPublishedPipeRepublishOnlyOnReadyCallback(t *testing.T) {
 	run := mustPutRun(t, state, "ready")
 
 	published := 0
-	onReady, onFailure := publishedPipeLifecycle(state, run, "pipe/test", "relay-id", func() error {
+	onReady, onFailure := publishedPipeLifecycle(ctx, state, run, "pipe/test", "relay-id", func() error {
 		published++
 		return nil
 	})
@@ -183,7 +183,7 @@ func TestPublishedPipeLifecycleIsShared(t *testing.T) {
 		t.Fatal(err)
 	}
 	content := string(src)
-	if count := strings.Count(content, "publishedPipeLifecycle(state"); count < 2 {
+	if count := strings.Count(content, "publishedPipeLifecycle(ctx, state"); count < 2 {
 		t.Fatalf("expected both scoped and scope-less paths to call publishedPipeLifecycle, saw %d invocations", count)
 	}
 }

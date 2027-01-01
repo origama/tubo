@@ -51,7 +51,7 @@ func (n Network) RunPipe(ctx context.Context, state *store.Store, identifier str
 	if err != nil {
 		return err
 	}
-	runtimeInfof("starting %s", spec.Ref)
+	runtimeInfof(ctx, "starting %s", spec.Ref)
 	switch spec.Ingress.Kind {
 	case domain.IngressTubo:
 		return n.runPublishedPipe(ctx, state, spec, ownerKey, grant)
@@ -251,19 +251,19 @@ func (n Network) runPublishedPipe(ctx context.Context, state *store.Store, spec 
 	// daemon — otherwise a share on such a Pipe would mint invites that can
 	// never be redeemed (protocols not supported). Handlers fail closed
 	// without a provisioned exact authority key.
-	h.SetStreamHandler(protocol.ID(wire.ExactRedemptionID), newExactRedemptionHandler(state, spec.PipeID, exactLeaseTTL()).handle)
-	h.SetStreamHandler(protocol.ID(wire.ExactRenewalID), newExactRenewalHandler(state, spec.PipeID, exactLeaseTTL()).handle)
-	run := store.Run{PrimaryRef: spec.Ref.String(), Kind: "pipe", PID: os.Getpid(), Source: RunSource(), Status: "ready", PeerID: h.ID().String(), Address: address, StartedAt: time.Now().UTC()}
+	h.SetStreamHandler(protocol.ID(wire.ExactRedemptionID), newExactRedemptionHandler(state, spec.PipeID, n.leaseTTL()).handle)
+	h.SetStreamHandler(protocol.ID(wire.ExactRenewalID), newExactRenewalHandler(state, spec.PipeID, n.leaseTTL()).handle)
+	run := store.Run{PrimaryRef: spec.Ref.String(), Kind: "pipe", PID: os.Getpid(), Source: n.runSource(), Status: "ready", PeerID: h.ID().String(), Address: address, StartedAt: time.Now().UTC()}
 	if err := state.PutRun(ctx, run); err != nil {
 		return err
 	}
-	runtimeInfof("ready %s peer=%s", spec.Ref, h.ID())
+	runtimeInfof(ctx, "ready %s peer=%s", spec.Ref, h.ID())
 	stopTelemetry := startRuntimeTelemetry(ctx, state, spec.Ref.String(), h, bandwidth)
 	defer stopTelemetry()
 	defer func() {
 		run.Status = "stopped"
 		_ = state.PutRun(context.Background(), run)
-		runtimeInfof("stopped %s", spec.Ref)
+		runtimeInfof(ctx, "stopped %s", spec.Ref)
 	}()
 	stopSync, err := n.StartScopeSync(ctx, state, spec.Scope.String(), spec.Ref.String())
 	if err != nil {
@@ -275,7 +275,7 @@ func (n Network) runPublishedPipe(ctx context.Context, state *store.Store, spec 
 	// maintenance outcomes onto the Run lifecycle and runs its scoped record
 	// publication on each successful maintenance; it no longer decides when a
 	// reservation is due.
-	onReady, onFailure := publishedPipeLifecycle(state, &run, spec.Ref.String(), relayInfo.ID.String(), func() error {
+	onReady, onFailure := publishedPipeLifecycle(ctx, state, &run, spec.Ref.String(), relayInfo.ID.String(), func() error {
 		now := time.Now().UTC()
 		if err := refreshGrant(now); err != nil {
 			return err
@@ -292,13 +292,13 @@ func (n Network) runPublishedPipe(ctx context.Context, state *store.Store, spec 
 // centralizes the degraded/recovery translation beside the consumer so L2 holds
 // no reservation timing or validity policy. A nil publish runs no record
 // publication (Journey A scope-less).
-func publishedPipeLifecycle(state *store.Store, run *store.Run, ref, relayID string, publish func() error) (onReady func(), onFailure func(error)) {
+func publishedPipeLifecycle(ctx context.Context, state *store.Store, run *store.Run, ref, relayID string, publish func() error) (onReady func(), onFailure func(error)) {
 	onFailure = func(err error) {
 		first := run.Status != "degraded"
 		run.Status = "degraded"
 		_ = state.PutRun(context.Background(), *run)
 		if first {
-			runtimeWarnf("degraded %s reason=relay_unavailable detail=%s", ref, safeLogError(err))
+			runtimeWarnf(ctx, "degraded %s reason=relay_unavailable detail=%s", ref, safeLogError(err))
 		}
 	}
 	onReady = func() {
@@ -312,7 +312,7 @@ func publishedPipeLifecycle(state *store.Store, run *store.Run, ref, relayID str
 		run.Status = "ready"
 		_ = state.PutRun(context.Background(), *run)
 		if recovered {
-			runtimeInfof("recovered %s relay=%s", ref, relayID)
+			runtimeInfof(ctx, "recovered %s relay=%s", ref, relayID)
 		}
 	}
 	return onReady, onFailure
@@ -409,11 +409,11 @@ func (n Network) runLocalPipe(ctx context.Context, state *store.Store, spec doma
 	}
 	defer listener.Close()
 	actual := listener.Addr().String()
-	run := store.Run{PrimaryRef: spec.Ref.String(), Kind: "pipe", PID: os.Getpid(), Source: RunSource(), Status: "ready", PeerID: h.ID().String(), Address: actual, StartedAt: time.Now().UTC()}
+	run := store.Run{PrimaryRef: spec.Ref.String(), Kind: "pipe", PID: os.Getpid(), Source: n.runSource(), Status: "ready", PeerID: h.ID().String(), Address: actual, StartedAt: time.Now().UTC()}
 	if err := state.PutRun(ctx, run); err != nil {
 		return err
 	}
-	runtimeInfof("ready %s listen=%s", spec.Ref, actual)
+	runtimeInfof(ctx, "ready %s listen=%s", spec.Ref, actual)
 	stopTelemetry := startRuntimeTelemetry(ctx, state, spec.Ref.String(), h, bandwidth)
 	defer stopTelemetry()
 	stopRecovery := startRelayRecovery(ctx, state, spec.Ref.String(), h, *relayInfo)
@@ -421,7 +421,7 @@ func (n Network) runLocalPipe(ctx context.Context, state *store.Store, spec doma
 	defer func() {
 		run.Status = "stopped"
 		_ = state.PutRun(context.Background(), run)
-		runtimeInfof("stopped %s", spec.Ref)
+		runtimeInfof(ctx, "stopped %s", spec.Ref)
 	}()
 	stopSync, err := n.StartScopeSync(ctx, state, record.Scope.String(), spec.Ref.String())
 	if err != nil {
@@ -432,16 +432,18 @@ func (n Network) runLocalPipe(ctx context.Context, state *store.Store, spec doma
 	resolver.network = n
 	go resolver.periodicallyResolve(ctx, state)
 	go func() { <-ctx.Done(); listener.Close() }()
-	go func() {
-		signals := make(chan os.Signal, 1)
-		signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
-		defer signal.Stop(signals)
-		select {
-		case <-signals:
-			listener.Close()
-		case <-ctx.Done():
-		}
-	}()
+	if !n.NoSignals {
+		go func() {
+			signals := make(chan os.Signal, 1)
+			signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+			defer signal.Stop(signals)
+			select {
+			case <-signals:
+				listener.Close()
+			case <-ctx.Done():
+			}
+		}()
+	}
 	leases := &localLeaseCache{}
 	if scope, access, refresh, expires, leaseErr := state.ConnectLease(ctx, record.PipeID); leaseErr == nil && scope == record.Scope.String() && expires.After(time.Now().UTC()) {
 		leases.access, leases.refresh, leases.expires = access, refresh, expires
@@ -564,9 +566,9 @@ func (r *localPipeRecordResolver) periodicallyResolve(ctx context.Context, state
 			return
 		case <-ticker.C:
 			if changed, err := r.resolve(ctx, state, false); err != nil {
-				runtimeWarnf("remote pipe record refresh failed pipe=%s reason=%s", r.current().PipeID, safeLogError(err))
+				runtimeWarnf(ctx, "remote pipe record refresh failed pipe=%s reason=%s", r.current().PipeID, safeLogError(err))
 			} else if changed {
-				runtimeInfof("remote pipe record updated pipe=%s", r.current().PipeID)
+				runtimeInfof(ctx, "remote pipe record updated pipe=%s", r.current().PipeID)
 			}
 		}
 	}
@@ -647,7 +649,7 @@ func serveLocalConnectionWithOpener(ctx context.Context, state *store.Store, spe
 	failureReason := "authority_unreachable"
 	defer func() {
 		if !opened && setRunStatus(state, spec.Ref.String(), "degraded") {
-			runtimeWarnf("degraded %s reason=%s", spec.Ref, failureReason)
+			runtimeWarnf(ctx, "degraded %s reason=%s", spec.Ref, failureReason)
 		}
 	}()
 	// One bounded retry is permitted only after a classified transient setup
@@ -758,7 +760,7 @@ func openLocalConnection(ctx context.Context, state *store.Store, h host.Host, r
 	}
 	result.opened = true
 	if setRunStatus(state, spec.Ref.String(), "ready") {
-		runtimeInfof("recovered %s through successful session", spec.Ref)
+		runtimeInfof(ctx, "recovered %s through successful session", spec.Ref)
 	}
 	_ = stream.SetDeadline(time.Time{})
 
@@ -1056,17 +1058,17 @@ func (n Network) runScopeLessPublishedPipe(
 	h.SetStreamHandler(protocol.ID(wire.TunnelID), handler.handle)
 
 	// Install the exact redemption handler.
-	h.SetStreamHandler(protocol.ID(wire.ExactRedemptionID), newExactRedemptionHandler(state, spec.PipeID, exactLeaseTTL()).handle)
+	h.SetStreamHandler(protocol.ID(wire.ExactRedemptionID), newExactRedemptionHandler(state, spec.PipeID, n.leaseTTL()).handle)
 
 	// Install the exact renewal handler (durable accepted-binding reissuance).
-	h.SetStreamHandler(protocol.ID(wire.ExactRenewalID), newExactRenewalHandler(state, spec.PipeID, exactLeaseTTL()).handle)
+	h.SetStreamHandler(protocol.ID(wire.ExactRenewalID), newExactRenewalHandler(state, spec.PipeID, n.leaseTTL()).handle)
 
 	// Record the run.
 	run := store.Run{
 		PrimaryRef: spec.Ref.String(),
 		Kind:       "pipe",
 		PID:        os.Getpid(),
-		Source:     RunSource(),
+		Source:     n.runSource(),
 		Status:     "ready",
 		PeerID:     h.ID().String(),
 		Address:    address,
@@ -1075,7 +1077,7 @@ func (n Network) runScopeLessPublishedPipe(
 	if err := state.PutRun(ctx, run); err != nil {
 		return err
 	}
-	runtimeInfof("ready %s peer=%s", spec.Ref, h.ID())
+	runtimeInfof(ctx, "ready %s peer=%s", spec.Ref, h.ID())
 
 	stopTelemetry := startRuntimeTelemetry(ctx, state, spec.Ref.String(), h, bandwidth)
 	defer stopTelemetry()
@@ -1083,14 +1085,14 @@ func (n Network) runScopeLessPublishedPipe(
 	defer func() {
 		run.Status = "stopped"
 		_ = state.PutRun(context.Background(), run)
-		runtimeInfof("stopped %s", spec.Ref)
+		runtimeInfof(ctx, "stopped %s", spec.Ref)
 	}()
 
 	// No discovery, no publish grant, no membership, no scope sync, no record
 	// announcement. Relay reservation maintenance is the sole L1 responsibility,
 	// owned by the RelayReservation primitive; the runtime shares the same
 	// degraded/ready lifecycle mapping as the scoped path (no record publication).
-	onReady, onFailure := publishedPipeLifecycle(state, &run, spec.Ref.String(), relayInfo.ID.String(), nil)
+	onReady, onFailure := publishedPipeLifecycle(ctx, state, &run, spec.Ref.String(), relayInfo.ID.String(), nil)
 	return reservation.Serve(ctx, onReady, onFailure)
 }
 
@@ -1126,11 +1128,11 @@ func (n Network) runLocalPipeExact(
 	}
 	defer listener.Close()
 	actual := listener.Addr().String()
-	run := store.Run{PrimaryRef: spec.Ref.String(), Kind: "pipe", PID: os.Getpid(), Source: RunSource(), Status: "ready", PeerID: h.ID().String(), Address: actual, StartedAt: time.Now().UTC()}
+	run := store.Run{PrimaryRef: spec.Ref.String(), Kind: "pipe", PID: os.Getpid(), Source: n.runSource(), Status: "ready", PeerID: h.ID().String(), Address: actual, StartedAt: time.Now().UTC()}
 	if err := state.PutRun(ctx, run); err != nil {
 		return err
 	}
-	runtimeInfof("ready %s listen=%s", spec.Ref, actual)
+	runtimeInfof(ctx, "ready %s listen=%s", spec.Ref, actual)
 	stopTelemetry := startRuntimeTelemetry(ctx, state, spec.Ref.String(), h, bandwidth)
 	defer stopTelemetry()
 	stopRecovery := startRelayRecovery(ctx, state, spec.Ref.String(), h, *relayInfo)
@@ -1138,20 +1140,22 @@ func (n Network) runLocalPipeExact(
 	defer func() {
 		run.Status = "stopped"
 		_ = state.PutRun(context.Background(), run)
-		runtimeInfof("stopped %s", spec.Ref)
+		runtimeInfof(ctx, "stopped %s", spec.Ref)
 	}()
 	// No scope sync, no discovery, no membership.
 	go func() { <-ctx.Done(); listener.Close() }()
-	go func() {
-		signals := make(chan os.Signal, 1)
-		signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
-		defer signal.Stop(signals)
-		select {
-		case <-signals:
-			listener.Close()
-		case <-ctx.Done():
-		}
-	}()
+	if !n.NoSignals {
+		go func() {
+			signals := make(chan os.Signal, 1)
+			signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+			defer signal.Stop(signals)
+			select {
+			case <-signals:
+				listener.Close()
+			case <-ctx.Done():
+			}
+		}()
+	}
 	// The exact downstream open path consumes only the neutral injected
 	// openauth.AccessAcquirer (composed at the process composition root over
 	// the L4 accepted-binding use case). L2 never imports or constructs L4.
@@ -1176,9 +1180,9 @@ func (n Network) runLocalPipeExact(
 				MaxHops:    domain.DefaultMaxPipeHops,
 			})
 			if err != nil {
-				runtimeWarnf("exact tunnel open failed: %s", safeLogError(err))
+				runtimeWarnf(ctx, "exact tunnel open failed: %s", safeLogError(err))
 				if setRunStatus(state, spec.Ref.String(), "degraded") {
-					runtimeWarnf("degraded %s reason=%s", spec.Ref, safeLogError(err))
+					runtimeWarnf(ctx, "degraded %s reason=%s", spec.Ref, safeLogError(err))
 				}
 				return
 			}
@@ -1188,7 +1192,7 @@ func (n Network) runLocalPipeExact(
 			// ready (a transient failure that set degraded earlier never keeps
 			// the status stuck after connectivity is restored).
 			if setRunStatus(state, spec.Ref.String(), "ready") {
-				runtimeInfof("recovered %s through successful session", spec.Ref)
+				runtimeInfof(ctx, "recovered %s through successful session", spec.Ref)
 			}
 			sp, sessionErr := pipeRuntime.NewSession(sessionConfig{
 				SessionID:    sessionID,

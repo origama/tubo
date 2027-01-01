@@ -18,6 +18,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/protocol"
 
+	"github.com/origama/tubo/internal/accesslease"
 	"github.com/origama/tubo/internal/authority"
 	"github.com/origama/tubo/internal/discovery"
 	"github.com/origama/tubo/internal/domain"
@@ -32,6 +33,34 @@ import (
 type Network struct {
 	Bootstrap  reachability.BootstrapSource
 	HostListen []string // explicit host bindings for isolated deployments
+
+	// Embedding controls. The zero value preserves CLI behavior.
+	//
+	// LeaseTTL, when in (0, accesslease.MaxTTL], is the owner-side exact
+	// AccessLease lifetime. Zero falls back to TUBO_EXACT_LEASE_TTL, then
+	// MaxTTL. It never lengthens a lease beyond MaxTTL.
+	LeaseTTL time.Duration
+	// Source labels the run records this Network writes (foreground,
+	// detached, launchd, systemd). Empty falls back to TUBO_RUN_SOURCE.
+	Source string
+	// NoSignals stops runtimes from installing process signal handlers;
+	// lifecycle is then governed solely by the context. Embedders set it.
+	NoSignals bool
+}
+
+func (n Network) leaseTTL() time.Duration {
+	if n.LeaseTTL > 0 && n.LeaseTTL <= accesslease.MaxTTL {
+		return n.LeaseTTL
+	}
+	return exactLeaseTTL()
+}
+
+func (n Network) runSource() string {
+	switch n.Source {
+	case "foreground", "detached", "launchd", "systemd":
+		return n.Source
+	}
+	return RunSource()
 }
 
 func (n Network) OpenOverlayHost(ctx context.Context, state *store.Store, keyName string) (host.Host, string, error) {
