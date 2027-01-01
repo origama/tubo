@@ -32,6 +32,19 @@ Legend for evidence classes:
 - D: Docker multi-actor scenario;
 - 3M: real `tuborelay` + `oripi` + `macb` scenario.
 
+## Embeddable SDK (ADR 0007)
+
+| Behavior | Evidence |
+|---|---|
+| two embedded Nodes on separate homes run exact share end to end with real traffic | I (`sdk.TestJourneyAInProcess`, `-race`) |
+| one-time invite cannot be redeemed twice | I (`TestJourneyAInProcess`) |
+| reconnect from the durable relationship needs no new invite | I |
+| owner revocation denies renewal once the short-lived lease lapses | I |
+| `Connect` refuses non-loopback listen addresses | U (`TestConnectRejectsNonLoopbackListen`) |
+| closed Node fails closed; `Close` idempotent and releases the port | U/I |
+| `sdk`/`internal/app` read no environment, exit, signal or stdio; layering direction | archcheck R23-R27 |
+| CLI behavior unchanged by the composition-root extraction | `make verify-local`, Journey A durable integration |
+
 ## Ontology and lifecycle
 
 | Behavior | Evidence |

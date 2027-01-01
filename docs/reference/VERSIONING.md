@@ -60,6 +60,10 @@ The transactional store uses an integer schema version independent of product an
 - rollback: stop schema-7 binaries and restore pre-schema-7 backup. No downgrade migration exists;
 - evidence: focused unit/in-process and race coverage plus checked-in isolated `periodic-sync` three-machine harness. No three-machine periodic-sync campaign has run for this change; only a retained exact run ID and artifact `report.json` with `result: pass` upgrades this evidence.
 
+## Public Go API (`sdk`)
+
+The `sdk` package is the only public Go surface; everything under `internal/` is not. While the product is `0.x`, `sdk` may change in a minor release, and every change is listed in the changelog. Error classes (`Err*` sentinels) are the stable way to branch on failures; message text is not. Adding an option or method is compatible; removing or changing behavior of an exported symbol needs a changelog entry and a minor bump. `sdk` carries no wire or state change of its own: protocol and schema versions follow the rules above.
+
 ## Release notes
 
 Every release records:

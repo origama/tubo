@@ -4,6 +4,18 @@ Entries before v0.13.0 describe the historical prototype. See the [roadmap](docs
 
 ## [Unreleased]
 
+### Added
+
+- Embeddable Go SDK `github.com/origama/tubo/sdk` (ADR 0007): `Open`, `Attach`, `Share`, `Accept`, `Connect`, typed errors, private-overlay config, and `sdk/sdktest` for in-process relay tests. See [`docs/reference/EMBEDDING.md`](docs/reference/EMBEDDING.md).
+- `store.OpenAt`, `runtime.Network{LeaseTTL, Source, NoSignals}`, context logger, `RunRelayWith`, `NewNamedExactReachabilityAcquirer`.
+- archcheck rules R23-R27 and a `public-facade` zone.
+
+### Changed
+
+- Composition root and endpoint validation moved from `internal/cli` to `internal/app`. CLI behavior, wire protocol and state schema are unchanged.
+
+**Compatibility:** no protocol, state-schema or CLI change. The SDK is new public API and starts unstable (`v0` semantics).
+
 ## [v0.14.0] — exact HTTP sharing (2027-01-01)
 
 ### Added

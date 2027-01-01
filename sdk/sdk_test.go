@@ -1,76 +1,17 @@
 package sdk_test
 
 import (
-	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
-	appRuntime "github.com/origama/tubo/internal/runtime"
-	"github.com/origama/tubo/internal/store"
 	"github.com/origama/tubo/sdk"
+	"github.com/origama/tubo/sdk/sdktest"
 )
-
-// relay starts a private in-process relay and returns its overlay.
-func relay(t *testing.T) *sdk.PrivateOverlay {
-	t.Helper()
-	dir := t.TempDir()
-	key := make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
-		t.Fatal(err)
-	}
-	keyFile := filepath.Join(dir, "swarm.key")
-	if err := os.WriteFile(keyFile, []byte("/key/swarm/psk/1.0.0/\n/base16/\n"+hex.EncodeToString(key)+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	state, err := store.OpenAt(t.Context(), filepath.Join(dir, "relay"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := l.Addr().(*net.TCPAddr).Port
-	_ = l.Close()
-	addr := fmt.Sprintf("/ip4/127.0.0.1/tcp/%d", port)
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error, 1)
-	go func() {
-		done <- appRuntime.RunRelayWith(ctx, state, addr, addr, keyFile, "", true)
-	}()
-	var finished bool
-	t.Cleanup(func() {
-		cancel()
-		if !finished {
-			<-done
-		}
-		_ = state.Close()
-	})
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
-		if run, err := state.Run(ctx, "relay/default"); err == nil && run.Status == "ready" {
-			return &sdk.PrivateOverlay{Relay: run.Address, SwarmKeyFile: keyFile}
-		}
-		select {
-		case err := <-done:
-			finished = true
-			t.Fatalf("relay exited: %v", err)
-		case <-time.After(50 * time.Millisecond):
-		}
-	}
-	t.Fatal("relay not ready")
-	return nil
-}
 
 func open(t *testing.T, overlay *sdk.PrivateOverlay, ttl time.Duration) *sdk.Node {
 	t.Helper()
@@ -100,7 +41,7 @@ func get(t *testing.T, url string) (int, string) {
 // TestJourneyAInProcess runs the full exact-share journey with two embedded
 // Nodes on separate homes and no process environment, signals or re-exec.
 func TestJourneyAInProcess(t *testing.T) {
-	overlay := relay(t)
+	overlay := sdktest.Relay(t)
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "hello-from-origin")
 	}))

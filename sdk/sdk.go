@@ -53,11 +53,13 @@ type Node struct {
 	mu     sync.Mutex
 	closed bool
 	runs   map[*runHandle]struct{}
+	active map[string]struct{} // Pipe refs with a live runtime in this Node
 	seq    uint64
 	accept sync.Mutex // serializes Accept: one redemption host at a time
 }
 
 type runHandle struct {
+	ref     string
 	run     *app.PipeRun
 	release func()
 }
@@ -87,7 +89,7 @@ func Open(ctx context.Context, cfg Config) (*Node, error) {
 			NoSignals:  true,
 		}},
 		life: life, stop: stop, ready: cfg.ReadyTimeout,
-		runs: map[*runHandle]struct{}{},
+		runs: map[*runHandle]struct{}{}, active: map[string]struct{}{},
 	}
 	if n.ready <= 0 {
 		n.ready = 30 * time.Second
@@ -127,10 +129,25 @@ func (n *Node) checkOpen() error {
 	return nil
 }
 
+// claim reserves ref for one live runtime in this Node.
+func (n *Node) claim(ref string) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.closed {
+		return ErrClosed
+	}
+	if _, busy := n.active[ref]; busy {
+		return fmt.Errorf("conflict: %s is already running in this node; close it first", ref)
+	}
+	n.active[ref] = struct{}{}
+	return nil
+}
+
 func (n *Node) track(r *runHandle) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.closed {
+		delete(n.active, r.ref)
 		return false
 	}
 	n.runs[r] = struct{}{}
@@ -140,6 +157,7 @@ func (n *Node) track(r *runHandle) bool {
 func (n *Node) untrack(r *runHandle) {
 	n.mu.Lock()
 	delete(n.runs, r)
+	delete(n.active, r.ref)
 	n.mu.Unlock()
 }
 
@@ -152,13 +170,19 @@ func (n *Node) nextName(prefix string) string {
 
 // start runs ref and waits for readiness; on any failure nothing is left running.
 func (n *Node) start(ctx context.Context, ref, hostName string) (*runHandle, error) {
+	if err := n.claim(ref); err != nil {
+		return nil, err
+	}
 	acquirer, release := n.asm.PipeAcquirer(n.life, hostName)
 	run, err := n.asm.StartPipe(n.life, ref, acquirer)
 	if err != nil {
 		release()
+		n.mu.Lock()
+		delete(n.active, ref)
+		n.mu.Unlock()
 		return nil, err
 	}
-	h := &runHandle{run: run, release: release}
+	h := &runHandle{ref: ref, run: run, release: release}
 	if !n.track(h) {
 		run.Stop()
 		release()

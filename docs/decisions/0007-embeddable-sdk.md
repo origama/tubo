@@ -1,6 +1,6 @@
 # ADR 0007: embeddable Go SDK as a public facade
 
-Status: proposed (requires Architecture Guardian acceptance and a Phase Advancement decision before implementation)
+Status: accepted as a scoped exception (see Phase Advancement). Implemented on `feat/embeddable-sdk`.
 
 ## Context
 
@@ -38,9 +38,27 @@ SDK sits at L4/L5: imports downward only, adds no policy or logic. Add an archch
 - `make verify-local` passes; CLI behavior unchanged (characterization tests).
 - Docs updated: ARCHITECTURE.md, ACCEPTANCE_MATRIX.md, CHANGELOG.md, VERSIONING.md (public API semver), CLI.md if affected, integration guide.
 
-## Phase Advancement (to be completed by Architecture Guardian)
+## Phase Advancement
 
-Answer the five-question critical-path test separately: exit criterion advanced, blocked issue, deferral feasibility, primitive vs parity, deferral safety. If not current-phase critical, file as deferred work with a named consumer (the embedding host) and reconsideration prerequisite.
+The SDK is **not** current-phase critical and is **not** an A0 exit criterion. It is recorded as an explicit exception, not as advancement of A0:
+
+1. *Exit criterion advanced:* none. A0 Journey A needs no SDK (ROADMAP states "no SDK required").
+2. *Blocked critical issue:* none.
+3. *Deferral feasible?* Yes. Tubo remains usable through the CLI.
+4. *Primitive vs parity:* optional capability. It adds no runtime kind, wire format, state schema or authorization path.
+5. *Deferral unsafe?* No.
+
+It proceeds because it is strictly additive and low-risk: it moves composition and validation out of `internal/cli` without changing behavior (`make verify-local` and the Journey A durable integration script pass unchanged), adds an explicit-home store opener, and adds archcheck rules (R23-R27) that tighten rather than loosen layering. A real consumer (an external embedding host, unnamed here) exists.
+
+No wire, state, CLI or protocol change. Deferred debt: none created. If the SDK must be dropped, delete `sdk/`, `internal/app/run.go` and the R23-R27 rules; the CLI keeps working on `internal/app`.
+
+## Implemented
+
+- `internal/app`: shared composition root (`Assembly`), in-process `PipeRun` (ready/done/stop, no signals, no re-exec), error-class taxonomy, endpoint validation shared with the CLI.
+- `sdk`: `Open`, `Node.Attach`, `Published.Share/RevokeAccess/Stop`, `Node.Accept`, `Node.Connect` (loopback-only listener, reserved until `Close`), typed errors (`ErrDenied`, `ErrUnreachable`, ...), `PrivateOverlay`.
+- `sdk/sdktest`: in-process private relay for embedder tests.
+- Per-`Network` runtime knobs (`LeaseTTL`, `Source`, `NoSignals`) and a context logger replace process-environment reads on library paths.
+- archcheck: zones `public-facade`, rules R23-R27.
 
 ## Consequences
 

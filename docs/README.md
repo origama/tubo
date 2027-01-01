@@ -16,6 +16,7 @@
 ## Contracts — current prototype/reference unless superseded by HLD
 
 - [`reference/CLI.md`](reference/CLI.md) — **post-A0 normative human CLI contract** (the other contract files below remain prototype-reference until superseded)
+- [`reference/EMBEDDING.md`](reference/EMBEDDING.md) — embeddable Go SDK guide (ADR 0007)
 - [`reference/PROTOCOL.md`](reference/PROTOCOL.md)
 - [`reference/STATE.md`](reference/STATE.md)
 - [`reference/VERSIONING.md`](reference/VERSIONING.md)

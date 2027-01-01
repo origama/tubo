@@ -112,6 +112,24 @@ A0 establishes contracts before moving feature behavior: pure L0 values, explici
 
 The original Step 9 checker accidentally computed an empty real graph. Historical green runs did not prove package edges. #76 adds real temporary-module negative tests (internal and third-party edges), non-empty runtime graph assertions, and source-selection/regex regressions. Existing mixed-package file guards remain transitional: passing them does not establish a package-wide L2 boundary.
 
+## Embeddable SDK (ADR 0007)
+
+`sdk` is a thin public facade (`github.com/origama/tubo/sdk`); everything else stays `internal/`. `internal/app` is the shared composition root consumed by both the CLI and the SDK.
+
+```text
+cmd/tubo -> internal/cli -> internal/app -> usecase, runtime, store, ...
+embedder -> sdk          -> internal/app -> usecase, runtime, store, ...
+```
+
+- Dependency direction is enforced by archcheck R23-R25: no lower package imports `internal/app`, `internal/cli` or `sdk`; `internal/app` and `sdk` never import the CLI; the CLI never imports `sdk`.
+- R26/R27: `sdk` and `internal/app` read no process environment, call no `os.Exit`, use no process stdio or `os.Executable`, and install no signal handler.
+- Authorization is unchanged. The SDK cannot supply an authority, lease or revocation state; every remote open still passes the receiving-boundary authorizer with a short-lived Access Lease. Invite is never Access Lease.
+- A `Node` owns one home and every runtime started from it (`NodeRuntime -> PipeRuntime(s)`); nodes on different homes share no mutable state.
+- `Connect` binds only a literal loopback address, and the port stays reserved until `Connection.Close`.
+- Public API carries semver obligations (see VERSIONING). The SDK names no embedding application; it exposes Tubo primitives only.
+
+Integration guide: [`docs/reference/EMBEDDING.md`](EMBEDDING.md).
+
 ## Review checklist
 
 - Does dependency point downward?
