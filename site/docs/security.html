@@ -110,7 +110,7 @@
     <ul>
       <li>Tubo is not an anonymous network: relays see participant network identities.</li>
       <li>Session resume/migration is deferred (tracked, not shipped).</li>
-      <li>Runtime trust-root rotation for the public bootstrap is future work; the current signed bundle is single-use by design.</li>
+      <li>The public bootstrap is embedded, not automatically updated. Check it with <code>tubo doctor --bootstrap-only</code>. The v0.14.0 bundle expires on 28 June 2027 at 00:00 UTC; install a verified update on both ends before expiry.</li>
     </ul>
 
 </main>

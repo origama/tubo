@@ -17,7 +17,7 @@
     <a class="brand" href="#top" aria-label="Tubo home">
       <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 9 16 2l13 7v14l-13 7-13-7zM3 9l13 7 13-7M16 16v14M9 6l14 7v7"/></svg>tubo
     </a>
-    <a class="version" href="https://github.com/origama/tubo/releases/tag/v0.13.0">v0.13.0</a>
+    <a class="version" href="https://github.com/origama/tubo/releases/tag/v0.14.0">v0.14.0</a>
     <nav aria-label="Main">
       <a class="wide" href="#how-it-works">How it works</a>
       <a class="wide" href="#quickstart">Quickstart</a>
@@ -135,10 +135,10 @@
     <h2>Try it on two machines.</h2>
     <p class="lead">Use Bash on macOS or Linux. On the owner’s machine, choose a test API that answers <code>GET /</code> on port 8080. Make sure port 9000 is free on the other machine.</p>
     <div id="workbench" class="install panel">
-      <div><h3>Install on both machines</h3><p>v0.13.0 · ARM64 / AMD64</p></div>
-      <div class="command"><pre><code>curl -fsSL https://www.tubo.click/install.sh | sh -s -- --version v0.13.0</code></pre></div>
+      <div><h3>Install on both machines</h3><p>v0.14.0 · ARM64 / AMD64</p></div>
+      <div class="command"><pre><code>curl -fsSL https://www.tubo.click/install.sh | sh -s -- --version v0.14.0</code></pre></div>
     </div>
-    <p class="note"><a href="install.sh">Review the installer</a> first. It can replace a writable Tubo on your PATH; otherwise check <code>~/.local/bin</code>. Prefer a manual install? <a href="https://github.com/origama/tubo/releases/tag/v0.13.0">Binaries and checksums ↗</a></p>
+    <p class="note"><a href="install.sh">Review the installer</a> first. It can replace a writable Tubo on your PATH; otherwise check <code>~/.local/bin</code>. Before upgrading, stop existing runs and back up private state. <a href="https://github.com/origama/tubo/releases/tag/v0.14.0">Binaries and checksums ↗</a></p>
     <details>
       <summary>No API yet? Start a test service on machine A.</summary>
       <p>In a separate terminal with Python 3, run this example. It listens only on loopback and returns a fixed message without serving any files. Leave it running during the test, then press Ctrl-C to stop.</p>
@@ -168,11 +168,12 @@ PY</code></pre></div>
       </article>
       <article class="panel">
         <div class="term-head"><span>B</span><h3>Recipient</h3><small>Port 9000</small></div>
-        <p>Paste the invite at the hidden prompt. On v0.13.0, <code>--token</code> can expose it in process arguments. Use a trusted machine.</p>
+        <p>In Bash, paste the invite at the hidden prompt. Leave shell tracing off. The invite goes to Tubo through standard input.</p>
         <div class="command"><pre><code>(
   read -rs -p 'Invite: ' invite || exit 1
-  printf '\n'
-  <b>tubo connect</b> --token "$invite" \
+  printf '\n' &gt;&amp;2
+  printf '%s\n' "$invite" |
+  <b>tubo connect</b> --token-stdin \
     --local 127.0.0.1:9000 --name west -d &amp;&amp;
   <b>curl</b> -fsS http://127.0.0.1:9000/
 )</code></pre></div>
@@ -187,14 +188,7 @@ PY</code></pre></div>
     <details>
       <summary>What if I don’t get a response?</summary>
       <p>Test the service directly on A. Check <code>tubo version</code> and <code>tubo ps</code> on both machines, then <code>tubo logs pipe/west</code> on B. If the invite expired before redemption, request a new one. Don’t post invites or private keys in bug reports.</p>
-      <p>The public bootstrap bundled with v0.13.0 expires on <strong>23 February 2027 at 00:00 UTC</strong>. After that the default bootstrap requires an updated build with a valid bundle. Check <a href="https://github.com/origama/tubo/releases">releases</a> before relying on it.</p>
-    </details>
-    <details>
-      <summary>Building from source? Keep invites out of process arguments.</summary>
-      <p>Only if <code>tubo connect --help</code> lists <code>--token-stdin</code>, use this <strong>instead of</strong> the recipient command above. This flag is not in v0.13.0. Leave shell tracing off.</p>
-      <div class="command"><pre><code>( read -rs -p 'Invite: ' invite &amp;&amp; printf '%s\n' "$invite" ) |
-  <b>tubo connect</b> --token-stdin --local 127.0.0.1:9000 --name west -d &amp;&amp;
-  <b>curl</b> -fsS http://127.0.0.1:9000/</code></pre></div>
+      <p>Run <code>tubo doctor --bootstrap-only</code> on both machines. Upgrade v0.13.0 before <strong>23 February 2027 at 00:00 UTC</strong>. The v0.14.0 public bootstrap expires on <strong>28 June 2027 at 00:00 UTC</strong>. Check <a href="https://github.com/origama/tubo/releases">releases</a> for updates; clients do not update automatically.</p>
     </details>
   </section>
 

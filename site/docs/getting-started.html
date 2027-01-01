@@ -57,9 +57,9 @@
     </div>
 
     <h2>1. Install</h2>
-    <p>This walkthrough targets v0.13.0. Review the <a href="../install.sh">installer</a> first, then run it on both machines:</p>
+    <p>This walkthrough targets v0.14.0. Upgrading? Stop existing runs with their matching binary and back up private state first. Review the <a href="../install.sh">installer</a> and <a href="https://github.com/origama/tubo/blob/v0.14.0/docs/testing/INSTALLER.md">verification guide</a>, then install on both machines:</p>
     <div class="code-block" style="margin:16px 0 24px">
-      <pre><span style="color:#6366f1">$</span> <span style="color:#a5f3fc">curl</span> <span style="color:#86efac">-fsSL</span> https://www.tubo.click/install.sh | sh -s -- --version v0.13.0</pre>
+      <pre><span style="color:#6366f1">$</span> <span style="color:#a5f3fc">curl</span> <span style="color:#86efac">-fsSL</span> https://www.tubo.click/install.sh | sh -s -- --version v0.14.0</pre>
     </div>
     <p>By default this upgrades a writable existing <code>tubo</code> on <code>PATH</code>; otherwise it installs to <code>~/.local/bin</code>. If you use the default location, make sure that directory is on your <code>PATH</code>.</p>
 
@@ -72,8 +72,11 @@
     <p>Verify the installation:</p>
     <div class="code-block" style="margin:16px 0 24px">
       <pre><span style="color:#6366f1">$</span> <span style="color:#a5f3fc">tubo version</span>
-<span style="color:#86efac">tubo v0.13.0 (protocol 2.1, commit …, built …)</span></pre>
+<span style="color:#86efac">tubo v0.14.0 (protocol 2.1, commit …, built …)</span>
+<span style="color:#6366f1">$</span> tubo doctor --bootstrap-only</pre>
     </div>
+
+    <p>The offline check verifies the signed bundle, not network access. Upgrade both ends before the v0.13.0 bootstrap expires on 23 February 2027 at 00:00 UTC. The v0.14.0 bundle expires on 28 June 2027 at 00:00 UTC. Updates are not automatic.</p>
 
     <h2>2. Attach your service (owner machine)</h2>
     <p>
@@ -102,11 +105,7 @@
     <div class="code-block" style="margin:16px 0 24px">
       <pre><span style="color:#6366f1">$</span> <span style="color:#a5f3fc">tubo share</span> <span style="color:#fde68a">pipe/myapi</span>
 
-<span style="color:#c4b5fd">sharing pipe/myapi</span>
-<span style="color:#c4b5fd">one-time invite; expires in 10m0s</span>
-<span style="color:#c4b5fd">recipient runs: tubo accept --token &lt;invite&gt; (redeems once)</span>
-<span style="color:#c4b5fd">then, anytime: tubo connect --remote pip_... --local 127.0.0.1:PORT</span>
-<span style="color:#fde68a">eyJ...   </span><span style="color:#6b7280"># the invite (shown shortened)</span></pre>
+<span style="color:#6b7280"># Send only the invite printed on stdout. Do not post it in logs or issues.</span></pre>
     </div>
     <div class="note">
       <strong>Send the invite privately.</strong> The first recipient to redeem it within 10 minutes establishes durable access.
@@ -114,16 +113,11 @@
     </div>
 
     <h2>4. Connect from another machine (recipient)</h2>
-    <p><strong>Building from source?</strong> If <code>tubo connect --help</code> lists <code>--token-stdin</code>, use the <a href="https://github.com/origama/tubo#minimal-use-case-exact-sharing">development quickstart</a> to keep the invite out of process arguments. The following commands target v0.13.0.</p>
-    <p>Use <code>connect --token</code> below <strong>instead of</strong> the separate <code>accept</code> and <code>connect --remote</code> commands suggested by <code>share</code>.</p>
-    <p>In Bash, paste the invite at the prompt. This avoids shell history, but <code>--token</code> still passes it in process arguments. Use a free local port:</p>
+    <p>In Bash, leave shell tracing off and paste the invite at the hidden prompt. This sends it through stdin without putting it in history or command arguments. Use a free local port. No separate <code>accept</code> or <code>start</code> is needed:</p>
     <div class="code-block" style="margin:16px 0 24px">
-      <pre><span style="color:#6366f1">$</span> read -rs -p 'Invite: ' INVITE; echo
-<span style="color:#6366f1">$</span> <span style="color:#a5f3fc">tubo connect</span> <span style="color:#86efac">--token</span> "$INVITE" <span style="color:#86efac">--local</span> 127.0.0.1:9000 <span style="color:#86efac">--name</span> west <span style="color:#86efac">-d</span>
-<span style="color:#86efac">pipe/west ready (pid 7244)</span>
-<span style="color:#c4b5fd">local listen: 127.0.0.1:9000</span>
-<span style="color:#6366f1">$</span> unset INVITE
-<span style="color:#6366f1">$</span> <span style="color:#a5f3fc">curl</span> http://127.0.0.1:9000/</pre>
+      <pre>( read -rs -p 'Invite: ' invite &amp;&amp; printf '%s\n' "$invite" ) |
+  <span style="color:#a5f3fc">tubo connect</span> --token-stdin --local 127.0.0.1:9000 --name west -d &amp;&amp;
+  <span style="color:#a5f3fc">curl</span> -fsS http://127.0.0.1:9000/</pre>
     </div>
     <p>
       <code>ready</code> means the local listener started. Compare the response with the owner's service.
@@ -136,7 +130,8 @@
     <p>Choose the action you need. Stopping a Pipe alone does not revoke access.</p>
     <div class="code-block" style="margin:16px 0 24px">
       <pre><span style="color:#6b7280"># Before redemption: use the full invite, not just its JTI</span>
-<span style="color:#6366f1">$</span> <span style="color:#a5f3fc">tubo revoke</span> <span style="color:#fde68a">invite</span> <span style="color:#fde68a">&lt;full-invite-token&gt;</span>
+( read -rs -p 'Invite: ' invite &amp;&amp; printf '%s\n' "$invite" ) |
+  <span style="color:#a5f3fc">tubo revoke</span> invite --token-stdin
 
 <span style="color:#6b7280"># Block new opens for ALL recipients; share and accept a new invite to restore access</span>
 <span style="color:#6366f1">$</span> <span style="color:#a5f3fc">tubo revoke</span> <span style="color:#fde68a">pipe-access</span> <span style="color:#fde68a">pipe/myapi</span></pre>
