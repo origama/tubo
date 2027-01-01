@@ -49,13 +49,13 @@
 
   <main class="docs-content">
     <h1>Deployment</h1>
-    <p class="doc-lead">Run the relay as a service, supervise Pipes across reboots, and keep state on one host per role.</p>
+    <p class="doc-lead">Run a relay as a service and protect private state on each host.</p>
 
     <h2>Binary</h2>
     <div class="code-block" style="margin:16px 0 24px">
       <pre><span style="color:#6366f1">$</span> <span style="color:#a5f3fc">curl</span> <span style="color:#86efac">-fsSL</span> https://www.tubo.click/install.sh | sh
 <span style="color:#6366f1">$</span> <span style="color:#a5f3fc">tubo version</span>
-<span style="color:#86efac">tubo v0.13.0 (protocol 2.1, commit …, built …)</span></pre>
+<span style="color:#86efac">tubo v0.14.0 (protocol 2.1, commit …, built …)</span></pre>
     </div>
 
     <h2>Relay under systemd</h2>
@@ -75,11 +75,12 @@ WantedBy=multi-user.target</pre>
     </div>
     <ul>
       <li>Keep the relay identity key stable: the relay PeerID is pinned in client bootstrap trust material; changing it invalidates embedded bundles.</li>
-      <li>The relay needs no secrets and no authorization state — it is pure transport.</li>
+      <li>Protect the relay’s private host key. For a provisioned relay, add <code>--expect-peer-id &lt;id&gt;</code> to refuse startup with a missing or mismatched identity. The relay does not authorize Pipe opens.</li>
       <li>Open the listen port in both the host and cloud firewalls.</li>
     </ul>
 
-    <h2>Pipe supervision (macOS launchd / Linux systemd)</h2>
+    <h2>Pipe supervision (macOS launchd only)</h2>
+    <p>Real reboot and relogin remain unverified. The Linux systemd example above is a manually managed relay, not a <code>tubo supervise</code> backend.</p>
     <div class="code-block" style="margin:16px 0 24px">
       <pre><span style="color:#6366f1">$</span> <span style="color:#a5f3fc">tubo supervise install</span> pipe/myapi   <span style="color:#6b7280"># installs a user supervisor unit</span>
 <span style="color:#6366f1">$</span> <span style="color:#a5f3fc">tubo supervise status</span> pipe/myapi
@@ -89,7 +90,7 @@ WantedBy=multi-user.target</pre>
 
     <h2>State and secrets</h2>
     <ul>
-      <li><code>TUBO_HOME</code> (default <code>~/.local/share/tubo</code>) holds the SQLite state, run records, and secret keys (0600).</li>
+      <li><code>TUBO_HOME</code> (default <code>~/Library/Application Support/tubo</code> on macOS, <code>$XDG_CONFIG_HOME/tubo</code> or <code>~/.config/tubo</code> on Linux) holds the SQLite state, run records, and secret keys (0600).</li>
       <li>Identity and Exact Authority keys are created atomically and fail closed on corruption — never regenerate by hand.</li>
       <li>Back up <code>TUBO_HOME</code>; the relay only needs its identity key.</li>
     </ul>

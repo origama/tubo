@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>CLI Reference — Tubo Docs</title>
-  <meta name="description" content="Every tubo v0.13.0 command: exact sharing, definitions, runtime, queries, reachability.">
+  <meta name="description" content="Tubo v0.14.0 CLI: exact sharing, definitions, runtime, queries, reachability.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
@@ -49,7 +49,7 @@
 
   <main class="docs-content">
     <h1>CLI Reference</h1>
-    <p class="doc-lead">Every command in <code>tubo v0.13.0</code> (protocol 2.1). State lives under <code>TUBO_HOME</code> (default <code>~/.local/share/tubo</code>); most commands take <code>--json</code>.</p>
+    <p class="doc-lead"><code>tubo v0.14.0</code> (protocol 2.1). Most commands take <code>--json</code>. See the <a href="https://github.com/origama/tubo/blob/v0.14.0/docs/reference/CLI.md">full reference</a>. Pipe one invite into <code>--token-stdin</code> as in <a href="getting-started.html">Getting Started</a>; never put it on the command line.</p>
 
     <h2>Exact sharing (minimal flow)</h2>
     <table class="compare-table" style="min-width:100%">
@@ -57,11 +57,11 @@
       <tbody>
         <tr><td><code>tubo attach &lt;target&gt; --name &lt;n&gt; [-d]</code></td><td>Define a Service (<code>http://…</code>, <code>tcp://…</code>, or a unix path) and its Pipe; runs the Pipe. <code>-d</code> detaches.</td></tr>
         <tr><td><code>tubo share &lt;pipe-ref&gt;</code></td><td>Provision the Exact Pipe Authority and mint a one-time exact invite (10 min TTL). Stdout is exactly the invite.</td></tr>
-        <tr><td><code>tubo accept --token &lt;invite&gt;</code></td><td>Redeem the invite once; persist the durable accepted binding. No ingress is created.</td></tr>
-        <tr><td><code>tubo connect (--token &lt;invite&gt;|--remote &lt;pipe-id&gt;) --local &lt;host:port&gt; [--name &lt;n&gt;] [-d]</code></td><td>Bootstrap or reuse a binding, then run a local ingress Pipe. Conflict checks run before the invite is consumed.</td></tr>
-        <tr><td><code>tubo revoke invite &lt;jti-or-token&gt;</code></td><td>Fence an invite (works before redemption with the full token).</td></tr>
+        <tr><td><code>tubo accept --token-stdin</code></td><td>Redeem the invite once; persist the durable accepted binding. No ingress is created.</td></tr>
+        <tr><td><code>tubo connect (--token-stdin|--remote &lt;pipe-id&gt;) --local &lt;host:port&gt; [--name &lt;n&gt;] [-d]</code></td><td>Bootstrap or reuse a binding, then run a local ingress Pipe. Redemption can succeed even if the local listener then fails to start.</td></tr>
+        <tr><td><code>tubo revoke invite --token-stdin</code></td><td>Revoke an invite on the owner using its full token, even before redemption.</td></tr>
         <tr><td><code>tubo revoke pipe-access &lt;pipe-ref|pip_…&gt;</code></td><td>Fence all access; advances the authorization epoch. A fresh share re-authorizes.</td></tr>
-        <tr><td><code>tubo revoke session &lt;id&gt;</code> / <code>tubo revoke pipe-publish &lt;ref&gt;</code></td><td>Fence a session or publish grant.</td></tr>
+        <tr><td><code>tubo revoke session &lt;id&gt;</code> / <code>tubo revoke pipe-publish &lt;ref&gt;</code></td><td>Individual session revocation is unsupported. Stop the owner Pipe to close streams. Publish revocation requires a co-located Scope authority and blocks restart with a stale grant, not a running publisher.</td></tr>
       </tbody>
     </table>
 
@@ -69,8 +69,8 @@
     <table class="compare-table" style="min-width:100%">
       <tbody>
         <tr><td><code>tubo service create &lt;name&gt; --target &lt;url&gt;</code></td><td>Define a Service without attaching.</td></tr>
-        <tr><td><code>tubo pipe create &lt;name&gt; --ingress &lt;tubo|local://host:port&gt; --target &lt;ref&gt;</code></td><td>Define a Pipe targeting a Service or another Pipe.</td></tr>
-        <tr><td><code>tubo rm &lt;ref&gt; [--force]</code> · <code>tubo rm --stale</code></td><td>Remove definitions; clean stale runs.</td></tr>
+        <tr><td><code>tubo pipe create &lt;name&gt; --ingress &lt;tubo|local://host:port&gt; --target &lt;ref&gt;</code></td><td>Local ingress requires a Pipe target. Tubo ingress requires <code>--scope cluster/namespace</code> and targets a Service or Pipe.</td></tr>
+        <tr><td><code>tubo rm &lt;ref&gt; [--force]</code> · <code>tubo rm --stale</code></td><td>Remove definitions or clean stale runs. Force applies only to Pipes. Removing an ingress preserves the accepted binding.</td></tr>
       </tbody>
     </table>
 
@@ -80,7 +80,7 @@
         <tr><td><code>tubo start &lt;pipe-ref&gt; [-d]</code> · <code>tubo stop &lt;ref&gt;</code> · <code>tubo restart &lt;pipe-ref&gt;</code></td><td>Run/stop/restart Pipes.</td></tr>
         <tr><td><code>tubo ps</code> · <code>tubo top</code> · <code>tubo logs &lt;ref&gt; [--tail N] [-f]</code></td><td>Runs, live stats, logs.</td></tr>
         <tr><td><code>tubo inspect &lt;resource&gt;</code></td><td>Deep status: status, process, sessions, transport paths.</td></tr>
-        <tr><td><code>tubo supervise install|status|uninstall</code></td><td>User supervisors (launchd/systemd) for runs across reboots.</td></tr>
+        <tr><td><code>tubo supervise install|status|uninstall &lt;ref&gt;</code></td><td>macOS launchd only. Real reboot/relogin remains unverified.</td></tr>
       </tbody>
     </table>
 
@@ -96,15 +96,15 @@
     <h2>Scope authority (optional collaboration domain)</h2>
     <table class="compare-table" style="min-width:100%">
       <tbody>
-        <tr><td><code>tubo scope create &lt;scope&gt;</code> · <code>tubo scope invite &lt;scope&gt; --role member|viewer</code> · <code>tubo scope join --token &lt;invite&gt;</code> · <code>tubo scope use &lt;scope&gt;</code></td><td>Create an optional Scope, invite members, join, switch.</td></tr>
-        <tr><td><code>tubo authority start &lt;scope&gt;</code></td><td>Run the Scope authority for a private collaborative deployment.</td></tr>
+        <tr><td><code>tubo scope create &lt;scope&gt;</code> · <code>tubo scope invite &lt;scope&gt; --role member|viewer</code> · <code>tubo scope join --token-stdin</code> · <code>tubo scope use &lt;scope&gt;</code></td><td>Create an optional Scope, invite members, join, switch.</td></tr>
+        <tr><td><code>tubo authority start &lt;cluster&gt; --scope &lt;cluster/namespace&gt;</code></td><td>Run the Scope authority for a private collaborative deployment.</td></tr>
       </tbody>
     </table>
 
     <h2>Reachability</h2>
     <table class="compare-table" style="min-width:100%">
       <tbody>
-        <tr><td><code>tubo relay --listen &lt;multiaddr&gt; --public-addr &lt;addr&gt; [--swarm-key &lt;file&gt;]</code></td><td>Transport-only Circuit Relay v2 (with optional AutoNAT).</td></tr>
+        <tr><td><code>tubo relay --listen &lt;multiaddr&gt; --public-addr &lt;addr&gt; [--expect-peer-id &lt;id&gt;] [--swarm-key &lt;file&gt;]</code></td><td>Transport-only Circuit Relay v2 (with optional AutoNAT).</td></tr>
         <tr><td><code>tubo join overlay --relay &lt;multiaddr&gt; --swarm-key &lt;file&gt; [--force-reachability private|public]</code></td><td>Configure overlay reachability. Omitted = embedded signed public bundle.</td></tr>
         <tr><td><code>tubo keygen swarm --out &lt;file&gt;</code></td><td>Generate a PSK swarm key.</td></tr>
       </tbody>
@@ -114,14 +114,14 @@
     <table class="compare-table" style="min-width:100%">
       <tbody>
         <tr><td><code>tubo config validate</code> · <code>tubo config print</code></td><td>Validate/inspect configuration.</td></tr>
-        <tr><td><code>tubo doctor</code></td><td>Environment and health checks.</td></tr>
+        <tr><td><code>tubo doctor [--bootstrap-only]</code></td><td>Environment and health checks. Bootstrap-only verifies the signed bundle offline, not relay availability.</td></tr>
         <tr><td><code>tubo version</code></td><td>Print version, protocol, commit, build date.</td></tr>
       </tbody>
     </table>
 
     <h2>Environment</h2>
     <ul>
-      <li><code>TUBO_HOME</code> — state and secrets directory (default <code>~/.local/share/tubo</code>).</li>
+      <li><code>TUBO_HOME</code> — state and secrets directory (default <code>~/Library/Application Support/tubo</code> on macOS, <code>$XDG_CONFIG_HOME/tubo</code> or <code>~/.config/tubo</code> on Linux).</li>
       <li>Exit codes: 0 success; nonzero with a <code>class: message</code> error on stderr (e.g. <code>authorization_denied</code>, <code>conflict</code>, <code>pipe_unreachable</code>, <code>persistence_failed</code>).</li>
     </ul>
 

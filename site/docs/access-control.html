@@ -75,7 +75,8 @@ flowchart TD
     <h2>Revocation</h2>
     <div class="code-block" style="margin:16px 0 24px">
       <pre><span style="color:#6b7280"># Before redemption: use the full invite token, not just its JTI</span>
-<span style="color:#6366f1">$</span> <span style="color:#a5f3fc">tubo revoke</span> invite <span style="color:#fde68a">&lt;token&gt;</span>          <span style="color:#6b7280"># fenced at the redemption boundary</span>
+( read -rs -p 'Invite: ' invite &amp;&amp; printf '%s\n' "$invite" ) |
+  <span style="color:#a5f3fc">tubo revoke</span> invite --token-stdin
 
 <span style="color:#6b7280"># An already-accepted invite (its Pipe is resolved from redemption evidence)</span>
 <span style="color:#6366f1">$</span> <span style="color:#a5f3fc">tubo revoke</span> invite <span style="color:#fde68a">&lt;jti&gt;</span>
@@ -85,7 +86,7 @@ flowchart TD
     </div>
     <ul>
       <li><code>pipe-access</code> revocation advances the epoch: accepted relationships and outstanding leases become stale immediately; a fresh <code>share</code> + <code>connect</code> re-authorizes at the new epoch.</li>
-      <li>Revocation checks happen before any target dial and fail closed on unavailable state.</li>
+      <li>Revocation checks happen before any target dial and fail closed on unavailable state. Revocation blocks new opens, not active streams. Stop the owner Pipe to close its streams immediately.</li>
       <li>A revoked-not-yet-redeemed invite never burns: redemption denies with zero state mutation.</li>
     </ul>
 
