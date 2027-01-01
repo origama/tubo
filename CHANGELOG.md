@@ -4,6 +4,24 @@ Entries before v0.13.0 describe the historical prototype. See the [roadmap](docs
 
 ## [Unreleased]
 
+## [v0.14.0] — exact HTTP sharing (2027-01-01)
+
+### Added
+
+- Stable distribution for macOS and Linux on ARM64 and AMD64. See the RC entry below for all additions and fixes since v0.13.0.
+
+### Changed
+
+- Promoted the [tested release candidate](https://github.com/origama/tubo/pull/16#issuecomment-8262210015) to the stable channel with final version metadata and documentation only.
+
+### Fixed
+
+- No additional runtime fixes since v0.14.0-rc.1.
+
+**Compatibility:** Protocol 2.1 and schema 14 are unchanged from v0.13.0. Stop old runs with their matching binary and back up private state before upgrading. Do not run both versions against the same live state. To roll back, stop v0.14.0 and restore the previous binary and pre-upgrade backup. Upgrade both ends before the v0.13.0 bootstrap expires on 2027-02-23 at 00:00 UTC. Older publishers may reset a denied stream. The v0.14.0 bootstrap expires on 2027-06-28 at 00:00 UTC.
+
+**Qualification limits:** The RC passed distributed HTTP and mixed-version tests. The 24-hour soak covered `01fdaab`, not this tag. Five independent first-use trials, independent key recovery and real launchd login/reboot verification remain open. Stable distribution does not close those gates.
+
 ## [v0.14.0-rc.1] — exact HTTP sharing (prerelease)
 
 **Compatibility:** Protocol 2.1 and schema 14 unchanged from v0.13.0. This is an opt-in candidate for macOS and Linux, not a stable release. Stop old runtimes with their matching binary and back up the private home before upgrading. Never manage runs concurrently with both versions. For rollback, stop the RC and restore the previous binary and pre-upgrade backup; v0.13.0 zero-config resolution expires on 2027-02-23 UTC. Upgrade both ends before that deadline. Older clients may show a reset instead of a denial.
