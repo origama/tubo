@@ -2,6 +2,8 @@ package cli
 
 import (
 	"strings"
+
+	"github.com/origama/tubo/internal/app"
 )
 
 // cliError carries a user-facing message plus an optional one-line next-action
@@ -63,19 +65,24 @@ func hintForClass(err error) error {
 		return nil
 	}
 	msg := err.Error()
-	switch {
-	case strings.Contains(msg, "not_found"):
+	switch app.Classify(err) {
+	case app.ClassNotFound:
 		return withTry(err, "check what exists: tubo get pipes; then choose a valid ref")
-	case strings.Contains(msg, "authorization_denied"):
+	case app.ClassAuthDenied:
 		return withTry(err, "use a fresh invite from 'tubo share pipe/<name>'; invites are one-time and short-lived")
-	case strings.Contains(msg, "runtime_unavailable"):
+	case app.ClassRuntimeUnavail:
 		return withTry(err, "check 'tubo ps'; for a stopped Pipe, run 'tubo start pipe/<name> -d'")
-	case strings.Contains(msg, "readiness_failed"):
+	case app.ClassReadinessFailed:
 		return withTry(err, "check 'tubo ps' and 'tubo logs pipe/<name>'; verify the local port is free")
-	case strings.Contains(msg, "reachability_unavailable"), strings.Contains(msg, "pipe_unreachable"):
+	case app.ClassUnreachable:
+		if strings.Contains(msg, "target_unreachable") && !strings.Contains(msg, "pipe_unreachable") && !strings.Contains(msg, "reachability_unavailable") {
+			return err
+		}
 		return withTry(err, "check 'tubo doctor --bootstrap-only' for public sharing and confirm the owner Pipe is running")
-	case strings.Contains(msg, "conflict:") && strings.Contains(msg, "already running"):
-		return withTry(err, "stop it first: tubo stop <ref>")
+	case app.ClassConflict:
+		if strings.Contains(msg, "already running") {
+			return withTry(err, "stop it first: tubo stop <ref>")
+		}
 	}
 	return err
 }

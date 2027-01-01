@@ -1,4 +1,8 @@
-package cli
+// Package app is the shared composition root that assembles L4 use cases over
+// the concrete store, runtime and reachability adapters. Both the CLI and the
+// embeddable SDK consume it; it owns no policy of its own and reads no process
+// environment.
+package app
 
 import (
 	"context"
@@ -14,14 +18,15 @@ import (
 	"github.com/origama/tubo/internal/store"
 )
 
-type ownerRedemptionLocator struct {
+type OwnerRedemptionLocator struct {
 	state           *store.Store
 	resolveDefault  func(context.Context) (*reachability.Provider, error)
 	processIdentity func(int) (string, error)
 }
 
-func newOwnerRedemptionLocator(state *store.Store, resolveDefault func(context.Context) (*reachability.Provider, error)) ownerRedemptionLocator {
-	return ownerRedemptionLocator{
+// NewOwnerRedemptionLocator builds the live-runtime owner locator.
+func NewOwnerRedemptionLocator(state *store.Store, resolveDefault func(context.Context) (*reachability.Provider, error)) OwnerRedemptionLocator {
+	return OwnerRedemptionLocator{
 		state:           state,
 		resolveDefault:  resolveDefault,
 		processIdentity: store.ProcessIdentity,
@@ -32,7 +37,7 @@ func newOwnerRedemptionLocator(state *store.Store, resolveDefault func(context.C
 // plus configured or verified-default relay facts. Locator conveys reachability
 // only. Missing, stopped, stale, malformed, mismatched, or non-ready state
 // fails closed before ShareExact can mint an invite.
-func (l ownerRedemptionLocator) LocateOwner(ctx context.Context, pipeRef domain.Ref, pipeID string) (string, error) {
+func (l OwnerRedemptionLocator) LocateOwner(ctx context.Context, pipeRef domain.Ref, pipeID string) (string, error) {
 	if l.state == nil {
 		return "", errors.New("runtime_unavailable: runtime state is unavailable")
 	}

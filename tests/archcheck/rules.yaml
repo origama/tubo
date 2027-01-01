@@ -27,9 +27,12 @@ zones:
     - internal/runtime
     - internal/store
     - internal/cli
+    - internal/app
     - internal/discovery
     - internal/authority
     - internal/protocol
+  public-facade:
+    - sdk
 
 rules:
   # R1: pure-core packages must be stdlib-only
@@ -140,6 +143,48 @@ rules:
       - internal/reachability/bundle
     kind: transitive
 
+  # R23: internal/app is the shared composition root. It sits above every
+  # concrete layer; nothing below it may depend on it, and it must not pull
+  # in the CLI.
+  - id: R23
+    description: "no lower package may depend on the internal/app composition root"
+    type: forbidden-target
+    targets:
+      - internal/domain
+      - internal/accesslease
+      - internal/localkey
+      - internal/exactauthority
+      - internal/node
+      - internal/reachability
+      - internal/reachability/bundle
+      - internal/engine
+      - internal/openauth
+      - internal/usecase
+      - internal/runtime
+      - internal/store
+      - internal/discovery
+      - internal/authority
+      - internal/protocol
+    forbid:
+      - internal/app
+      - internal/cli
+      - sdk
+    kind: transitive
+  - id: R24
+    description: "internal/app and the public sdk must not depend on the CLI"
+    type: forbidden-target
+    targets: [internal/app, sdk]
+    forbid:
+      - internal/cli
+    kind: transitive
+  - id: R25
+    description: "the CLI may depend on internal/app but never on the public sdk"
+    type: forbidden-target
+    targets: [internal/cli]
+    forbid:
+      - sdk
+    kind: transitive
+
 # File-level guards for mixed packages
 file_guards:
   # R9: serve.go must not import concrete authority/store/discovery
@@ -181,6 +226,20 @@ file_guards:
 
 # Semantic pattern checks (source-level scans)
 semantic_checks:
+  # R26: the embeddable surface reads no process environment, exits no
+  # process and touches no process-wide stdio or executable path.
+  - rule: R26
+    description: "sdk must not read process environment, exit, or use process stdio/executable"
+    path_glob: sdk/*.go
+    forbid_patterns:
+      - 'os\.(Getenv|LookupEnv|Setenv|Environ|Exit|Executable|Stdin|Stdout|Stderr)'
+      - 'signal\.'
+  - rule: R27
+    description: "internal/app must not read process environment, exit, or use process stdio/executable"
+    path_glob: internal/app/*.go
+    forbid_patterns:
+      - 'os\.(Getenv|LookupEnv|Setenv|Environ|Exit|Executable|Stdin|Stdout|Stderr)'
+      - 'signal\.'
   # R11: no global dispatch symbols in runtime
   - rule: R11
     description: "forbidden package-global Session dispatch symbols in internal/runtime"

@@ -20,6 +20,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/protocol"
 
 	"github.com/origama/tubo/internal/accesslease"
+	"github.com/origama/tubo/internal/app"
 	"github.com/origama/tubo/internal/authority"
 	"github.com/origama/tubo/internal/domain"
 	"github.com/origama/tubo/internal/openauth"
@@ -30,8 +31,8 @@ import (
 )
 
 const (
-	usecaseRedemptionProtocol = "/tubo/exact-redemption/1"
-	usecaseRenewalProtocol    = "/tubo/exact-renewal/1"
+	usecaseRedemptionProtocol = app.RedemptionProtocol
+	usecaseRenewalProtocol    = app.RenewalProtocol
 )
 
 // App is the thin L5 parsing/presentation adapter over L4 use cases and the
@@ -187,45 +188,22 @@ func (a App) Run(ctx context.Context, args []string) error {
 	return err
 }
 
-// newUseCases wires the L4 Journey A composition root: narrow store adapters,
-// redemption/renewal clients, owner locator, rejected overwrite epoch reader,
-// and the durable binding + ephemeral lease cache ports. Reachability is
-// wired per command (connect/accept) or per pipe-run acquirer, never here.
-func (a App) newUseCases(state *store.Store) usecase.UseCases {
-	uc := usecase.New(
-		store.NewServiceRepoAdapter(state),
-		store.NewPipeRepoAdapter(state),
-	)
-	uc.Secrets = state.SecretPath()
-	resolve := a.resolveDefault
-	if resolve == nil {
-		resolve = a.Network.Bootstrap.Resolve
-	}
-	uc.OwnerLocator = newOwnerRedemptionLocator(state, resolve)
-	uc.RedemptionProtocol = usecaseRedemptionProtocol
-	uc.Redemption = appRuntime.NewExactRedemptionClient(state.SecretPath())
-	uc.Renewal = appRuntime.NewExactRenewalClient(state.SecretPath())
-	uc.Reach = nil
-	uc.Starter = nil
-	// Narrow durable/exact persistence ports: the accepted remote-Pipe
-	// binding is durable relationship knowledge; the lease cache is ephemeral
-	// and fails closed on expiry.
-	uc.Bindings = store.NewRemotePipeBindingAdapter(state)
-	uc.LeaseCache = store.NewAccessLeaseCacheAdapter(state)
-	// Exact pipe-access authorization epoch, read for invite minting.
-	uc.ExactEpoch = store.NewExactEpochAdapter(state)
-	return uc
+// assembly binds the opened store and this invocation's Network to the shared
+// composition root (internal/app), also consumed by the embeddable SDK.
+func (a App) assembly(state *store.Store) app.Assembly {
+	return app.Assembly{State: state, Network: a.Network, ResolveDefault: a.resolveDefault}
 }
 
-// newPipeAcquirer composes the neutral L2 exact access acquirer (openauth
-// contract) over the L4 accepted-binding use case, for foreground runs. It is
-// lazy: no libp2p host is opened unless the exact downstream open path
-// actually acquires access (renewal). The detached child (_run-pipe) composes
-// its own via runPipeInternal.
+func (a App) newUseCases(state *store.Store) usecase.UseCases {
+	return a.assembly(state).UseCases()
+}
+
+// newPipeAcquirer composes the neutral L2 exact access acquirer for
+// foreground runs. The detached child (_run-pipe) composes its own via
+// runPipeInternal.
 func (a App) newPipeAcquirer(ctx context.Context, state *store.Store) openauth.AccessAcquirer {
-	return appRuntime.NewLazyUseCaseAccessAcquirer(a.newUseCases(state), func() (usecase.ReachabilityAcquirer, error) {
-		return a.Network.NewExactReachabilityAcquirer(ctx, state, protocol.ID(usecaseRenewalProtocol))
-	})
+	acquirer, _ := a.assembly(state).PipeAcquirer(ctx, "exact-reach") // process exit closes the host
+	return acquirer
 }
 
 // dispatch routes a validated command to its handler. Every leaf commandSpec
