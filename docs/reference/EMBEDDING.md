@@ -4,6 +4,19 @@ Status: implemented (ADR 0007). Public API: `github.com/origama/tubo/sdk`.
 
 The SDK is a thin facade over Tubo's own use cases. It adds no authorization, no discovery and no application concept. A host adapts to it through its own port; Tubo names and depends on no host.
 
+## Install and vendor
+
+Use Go 1.26.12 or newer. Import `github.com/origama/tubo/sdk` in your module first, then pin the opt-in prerelease explicitly. The stable CLI tag `v0.14.0` does not contain the SDK.
+
+```sh
+go get github.com/origama/tubo/sdk@v0.15.0-rc.1
+go mod tidy
+go mod vendor
+GOPROXY=off go test -mod=vendor ./...
+```
+
+The dependency in `go.mod` is **`github.com/origama/tubo`**, not a separate `sdk` module. Remove any local Tubo `replace` or workspace override first. Keep `go.mod` and `go.sum`. Vendoring includes the signed bootstrap via `go:embed`; do not copy only `.go` files. Rebuild and distribute the host before the [embedded bootstrap expires](../runbooks/PUBLIC_BOOTSTRAP.md). No CLI installation is needed.
+
 ## Model
 
 - `sdk.Open(ctx, Config{Home: dir})` opens one `Node` that owns `dir` and every runtime started from it. Keep Tubo's home separate from the host's own data.
@@ -17,8 +30,13 @@ The SDK is a thin facade over Tubo's own use cases. It adds no authorization, no
 
 ```go
 node, err := sdk.Open(ctx, sdk.Config{Home: dir})
+if err != nil { return err }
+defer node.Close()
 pub, err := node.Attach(ctx, sdk.AttachOptions{Name: "docs", Target: "http://127.0.0.1:8090"})
-inv, err := pub.Share(ctx) // send inv.Token over a private channel
+if err != nil { return err }
+inv, err := pub.Share(ctx)
+if err != nil { return err }
+// Send inv.Token over a private channel. Keep the Node open while serving.
 ```
 
 ## Consumer
@@ -41,7 +59,7 @@ Branch with `errors.Is`: `ErrInvalidInput`, `ErrNotFound`, `ErrDenied`, `ErrUnre
 
 ## Configuration
 
-`Config.Overlay` selects a private relay instead of the verified public bootstrap. `Config.ListenAddrs`, `LeaseTTL` and `ReadyTimeout` tune the node. Nothing is read from the process environment; the SDK installs no signal handler and re-executes nothing.
+`Config.Overlay` selects a private relay and persists that choice in the home. Omitting it reuses the stored overlay, or the verified public bootstrap if none is configured. `Config.ListenAddrs`, `LeaseTTL` and `ReadyTimeout` tune the node. The SDK does not read CLI `TUBO_*` settings, install signal handlers or re-execute the program.
 
 ## Direct connectivity and Android recovery
 

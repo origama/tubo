@@ -11,7 +11,7 @@ New release builds require **more than 30 days** remaining. All boundaries below
 | Distribution | Root | Valid from | Stops qualifying for release | Expires (exclusive) |
 |---|---|---|---|---|
 | v0.13.0 | `tubo-bootstrap-root-2026-01` (single use) | 2026-08-27 | 2027-01-24 | 2027-02-23 |
-| v0.14.0 and v0.14.0-rc.1 | `tubo-bootstrap-root-2026-02` | 2026-12-30 | 2027-05-29 | 2027-06-28 |
+| v0.14.0, v0.14.0-rc.1 and v0.15.0-rc.1 (CLI and SDK) | `tubo-bootstrap-root-2026-02` | 2026-12-30 | 2027-05-29 | 2027-06-28 |
 
 Expiry affects zero-config resolution, not the lifetime of an already-open Session. Existing installations do not update automatically. Ship and verify both ends before the old bundle expires. The replacement's Ed25519 public key fingerprint (SHA-256 of DER SubjectPublicKeyInfo) is `b745746a6463d88855bee9dee4da25d5a6f30323c4e4a64cda531825e444a432`. The signed bundle SHA-256 is `86e21ad08d55b392db8e2d8b3d7f70b3ebb6f05240de3de8f6864d87c9147083`. Compare with the independently retained operator record.
 
