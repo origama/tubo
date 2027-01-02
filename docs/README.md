@@ -25,6 +25,7 @@
 
 - [`testing/ARCHITECTURE_ACCEPTANCE.md`](testing/ARCHITECTURE_ACCEPTANCE.md) — A0–A4 architecture journeys
 - [`testing/ACCEPTANCE_MATRIX.md`](testing/ACCEPTANCE_MATRIX.md) — prototype behavioral/security evidence
+- [Android LTE and hotspot comparison](testing/ANDROID_LTE_DCUTR_2027-01-02.md) — measured direct and relayed Sessions, separate cellular uplinks and limits of the evidence
 - [`runbooks/THREE_MACHINE_E2E.md`](runbooks/THREE_MACHINE_E2E.md) — prototype distributed runbook and isolation rules
 - [`runbooks/OPERABILITY.md`](runbooks/OPERABILITY.md)
 - [`runbooks/PUBLIC_BOOTSTRAP.md`](runbooks/PUBLIC_BOOTSTRAP.md) — signed bundle deadline, release checks and managed relay identity

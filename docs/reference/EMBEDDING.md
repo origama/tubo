@@ -11,7 +11,7 @@ The SDK is a thin facade over Tubo's own use cases. It adds no authorization, no
 - `Published.Share` mints an exact, one-time, short-lived `Invite`. Treat `Token` as a secret.
 - `Node.Connect` redeems an invite (or reuses a saved `PipeID`) and returns a `Connection` bound to a loopback port. The port is reserved until `Connection.Close`.
 - `Node.Accept` only redeems, returning the remote `PipeID`.
-- Authorization is enforced by the publishing side on every open with a short-lived Access Lease. `RevokeAccess` advances the epoch; renewal is denied once the current lease lapses.
+- The publisher enforces a short-lived Access Lease on every open. `RevokeAccess` advances the epoch, fencing stale leases on new opens and denying renewal of the old relationship. It does not replay or migrate active streams. The consumer renews on demand, including within the final 30 seconds of a ten-minute lease (for short leases the margin never exceeds a quarter of their lifetime).
 
 ## Owner
 
@@ -25,10 +25,14 @@ inv, err := pub.Share(ctx) // send inv.Token over a private channel
 
 ```go
 conn, err := node.Connect(ctx, sdk.ConnectOptions{Invite: token})
-defer conn.Close()
-http.Get("http://" + conn.Addr() + "/")
-// later, without a new invite:
-conn2, err := node.Connect(ctx, sdk.ConnectOptions{PipeID: conn.PipeID()})
+if err != nil { return err }
+pipeID := conn.PipeID()
+// Use the loopback origin "http://" + conn.Addr() while the connection is live.
+conn.Close()
+// Later, without a new invite, using the same home:
+conn2, err := node.Connect(ctx, sdk.ConnectOptions{PipeID: pipeID})
+if err != nil { return err }
+defer conn2.Close()
 ```
 
 ## Errors
@@ -38,6 +42,16 @@ Branch with `errors.Is`: `ErrInvalidInput`, `ErrNotFound`, `ErrDenied`, `ErrUnre
 ## Configuration
 
 `Config.Overlay` selects a private relay instead of the verified public bootstrap. `Config.ListenAddrs`, `LeaseTTL` and `ReadyTimeout` tune the node. Nothing is read from the process environment; the SDK installs no signal handler and re-executes nothing.
+
+## Direct connectivity and Android recovery
+
+Keep `ListenAddrs` unset to use the default TCP and QUIC peer listeners. On Android public clients, after losing the TCP relay, a new attempt to that relay or through its circuit can replace the wildcard ephemeral TCP listener before dialing. The new listener is bound first. A five-second cooldown limits rotation, and overlapping relay dials keep the same listener until they return, even if they outlast that cooldown. This avoids repeatedly dialing from a stale mobile TCP mapping while retaining libp2p's observed-address mechanism for hole punching. It does not rebind the loopback application port, rotate keys, change the trusted relay, retry application writes or migrate established streams. Explicit bindings and private overlays opt out.
+
+Test from the installed Android application, not just an executable run under a developer shell. Android may restrict the Netlink calls behind `net.InterfaceAddrs`. With `go-multiaddr` v0.16.1 this can prevent wildcard listener expansion, leaving DCUtR pending despite a working relay. In that case the Android build needs a compatible interface enumerator (for example `anet.InterfaceAddrs` in the build-local `InterfaceMultiaddrs` implementation). The SDK does not patch the application's dependencies. A successful cross-build alone is not evidence of direct connectivity.
+
+With `Config.Logger`, data hosts report fixed `reachability event=` codes for direct dials, DCUtR attempts, results, protocol errors and relay TCP rotation. An authorized exact client stream reports `reachability path=direct|relayed|unknown dcutr_ready=true|false`. Readiness means only that the local DCUtR handler is registered. A successful punch is not evidence that an existing stream changed path. NATs or network policy may still leave every stream relayed. Other runtime log messages may contain identifiers; filter rather than forwarding raw logs.
+
+When comparing an Android device with a laptop on its hotspot, check whether tethering uses a different cellular interface. The same LTE radio does not imply the same NAT or routing policy. See the [Android LTE and hotspot investigation](../testing/ANDROID_LTE_DCUTR_2027-01-02.md) for a repeatable comparison using new Sessions.
 
 ## Testing your integration
 

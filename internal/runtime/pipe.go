@@ -1017,6 +1017,7 @@ func (n Network) runScopeLessPublishedPipe(
 		SwarmKeyFile:      swarm,
 		Private:           transport == "private",
 		BandwidthReporter: bandwidth,
+		PathEvent:         pathEvents(ctx),
 	})
 	if err != nil {
 		return err
@@ -1187,6 +1188,7 @@ func (n Network) runLocalPipeExact(
 				return
 			}
 			defer carrier.Close()
+			runtimeInfof(ctx, "reachability path=%s dcutr_ready=%t", node.TransportPath(carrier), node.HolePunchReady(h))
 			// The open path mirrors the scoped client: a successful authorized
 			// session is real recovery evidence and must move the run back to
 			// ready (a transient failure that set degraded earlier never keeps

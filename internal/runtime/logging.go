@@ -73,6 +73,11 @@ func runtimeWarnf(ctx context.Context, format string, args ...any) {
 	loggerFrom(ctx).Warnf(format, args...)
 }
 
+func pathEvents(ctx context.Context) func(string) {
+	logger := loggerFrom(ctx)
+	return func(code string) { logger.Infof("reachability event=%s", code) }
+}
+
 func safeLogError(err error) string {
 	if err == nil {
 		return ""

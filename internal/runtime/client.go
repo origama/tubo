@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	goruntime "runtime"
 	"sort"
 	"strings"
 	"time"
@@ -79,13 +80,26 @@ func (n Network) openOverlayHost(ctx context.Context, state *store.Store, keyNam
 	if observer != nil {
 		observer(scope)
 	}
-	h, err := node.Open(ctx, node.Options{Listen: n.HostListen, KeyFile: state.SecretPath("nodes", keyName+".key"), SwarmKeyFile: key, Private: reachabilityMode == "private", BandwidthReporter: reporter})
+	// Only data hosts report DCUtR: short-lived control hosts are separate
+	// peers and their attempts would be misleading in the session log.
+	var event func(string)
+	if reporter != nil {
+		event = pathEvents(ctx)
+	}
+	h, err := node.Open(ctx, node.Options{
+		Listen: n.HostListen, KeyFile: state.SecretPath("nodes", keyName+".key"),
+		SwarmKeyFile: key, Private: reachabilityMode == "private", BandwidthReporter: reporter, PathEvent: event,
+	})
 	if err != nil {
 		return nil, "", err
 	}
-	if _, err := node.ConnectRelay(ctx, h, relay, false); err != nil {
+	info, err := node.ConnectRelay(ctx, h, relay, false)
+	if err != nil {
 		h.Close()
 		return nil, "", err
+	}
+	if goruntime.GOOS == "android" && len(n.HostListen) == 0 && reachabilityMode == "public" && key == "" {
+		h = node.MobileRelayClient(h, *info, event)
 	}
 	return h, relay, nil
 }

@@ -4,6 +4,11 @@ Entries before v0.13.0 describe the historical prototype. See the [roadmap](docs
 
 ## [Unreleased]
 
+### Fixed
+
+- Exact client opens renew near-expiry cached leases before the handshake. Concurrent opens in a Pipe runtime recheck the cache after renewal. No receiver expiry extension or replay of application bytes.
+- Android public clients using default listeners can rotate the peer TCP port on relay reconnect while retaining TCP hole punching. Exact-client diagnostics separate the stream path from direct-dial and DCUtR outcomes. No mid-session migration.
+
 ### Added
 
 - Embeddable Go SDK `github.com/origama/tubo/sdk` (ADR 0007): `Open`, `Attach`, `Share`, `Accept`, `Connect`, typed errors, private-overlay config, and `sdk/sdktest` for in-process relay tests. See [`docs/reference/EMBEDDING.md`](docs/reference/EMBEDDING.md).
