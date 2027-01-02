@@ -14,6 +14,12 @@ import (
 )
 
 func RunRelay(ctx context.Context, state *store.Store, listen, publicAddress, swarmKey, expectedPeerID string) error {
+	return RunRelayWith(ctx, state, listen, publicAddress, swarmKey, expectedPeerID, false)
+}
+
+// RunRelayWith is RunRelay with an embedding switch: noSignals leaves process
+// signal disposition untouched and ends only when ctx is done.
+func RunRelayWith(ctx context.Context, state *store.Store, listen, publicAddress, swarmKey, expectedPeerID string, noSignals bool) error {
 	public, err := relayaddr.ParsePublic(publicAddress)
 	if err != nil {
 		return fmt.Errorf("invalid_input: --public-addr: %w", err)
@@ -32,17 +38,25 @@ func RunRelay(ctx context.Context, state *store.Store, listen, publicAddress, sw
 	}
 	defer h.Close()
 	address := public.String() + "/p2p/" + h.ID().String()
-	run := store.Run{PrimaryRef: "relay/default", Kind: "relay", PID: os.Getpid(), Source: RunSource(), Status: "ready", PeerID: h.ID().String(), Address: address, StartedAt: time.Now().UTC()}
+	source := "foreground"
+	if !noSignals {
+		source = RunSource()
+	}
+	run := store.Run{PrimaryRef: "relay/default", Kind: "relay", PID: os.Getpid(), Source: source, Status: "ready", PeerID: h.ID().String(), Address: address, StartedAt: time.Now().UTC()}
 	if err := state.PutRun(ctx, run); err != nil {
 		return err
 	}
-	runtimeInfof("ready relay/default peer=%s", h.ID())
+	runtimeInfof(ctx, "ready relay/default peer=%s", h.ID())
 	stopTelemetry := startRuntimeTelemetry(ctx, state, "relay/default", h, bandwidth)
 	defer stopTelemetry()
 	defer func() {
 		run.Status = "stopped"
 		_ = state.PutRun(context.Background(), run)
-		runtimeInfof("stopped relay/default")
+		runtimeInfof(ctx, "stopped relay/default")
 	}()
+	if noSignals {
+		<-ctx.Done()
+		return nil
+	}
 	return waitSignal(ctx)
 }

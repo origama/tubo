@@ -70,13 +70,13 @@ func RunAuthority(ctx context.Context, state *store.Store, cluster, scopeName st
 	if err := state.PutRun(ctx, run); err != nil {
 		return err
 	}
-	runtimeInfof("ready %s peer=%s", ref, h.ID())
+	runtimeInfof(ctx, "ready %s peer=%s", ref, h.ID())
 	stopTelemetry := startRuntimeTelemetry(ctx, state, ref, h, bandwidth)
 	defer stopTelemetry()
 	defer func() {
 		run.Status = "stopped"
 		_ = state.PutRun(context.Background(), run)
-		runtimeInfof("stopped %s", ref)
+		runtimeInfof(ctx, "stopped %s", ref)
 	}()
 	lastRenewed := time.Now()
 	return waitSignalRenew(ctx, 5*time.Second, func() error {
@@ -93,7 +93,7 @@ func RunAuthority(ctx context.Context, state *store.Store, cluster, scopeName st
 		run.Status = "ready"
 		_ = state.PutRun(context.Background(), run)
 		if recovery {
-			runtimeInfof("recovered %s relay=%s", ref, relayInfo.ID)
+			runtimeInfof(ctx, "recovered %s relay=%s", ref, relayInfo.ID)
 		}
 		return nil
 	}, func(err error) {
@@ -101,7 +101,7 @@ func RunAuthority(ctx context.Context, state *store.Store, cluster, scopeName st
 		run.Status = "degraded"
 		_ = state.PutRun(context.Background(), run)
 		if first {
-			runtimeWarnf("degraded %s reason=relay_unavailable detail=%s", ref, safeLogError(err))
+			runtimeWarnf(ctx, "degraded %s reason=relay_unavailable detail=%s", ref, safeLogError(err))
 		}
 	})
 }

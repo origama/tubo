@@ -475,7 +475,12 @@ func TestOpenCanceledWhileWaitingForWriterDoesNotMigrate(t *testing.T) {
 	}
 	opened := make(chan result, 1)
 	go func() {
-		state, err := openWithDriver(ctx, controlledBeginDriverName)
+		home, herr := Home()
+		if herr != nil {
+			opened <- result{err: herr}
+			return
+		}
+		state, err := openWithDriver(ctx, controlledBeginDriverName, home)
 		opened <- result{state: state, err: err}
 	}()
 	<-arrived

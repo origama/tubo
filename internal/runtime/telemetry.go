@@ -41,7 +41,7 @@ func startRuntimeTelemetry(ctx context.Context, state *store.Store, ref string, 
 	telemetryCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	if err := sampleRuntimeTelemetry(context.Background(), state, ref, h, reporter); err != nil {
-		runtimeWarnf("telemetry %s reason=%T", ref, err)
+		runtimeWarnf(ctx, "telemetry %s reason=%T", ref, err)
 	}
 	go func() {
 		defer close(done)
@@ -53,7 +53,7 @@ func startRuntimeTelemetry(ctx context.Context, state *store.Store, ref string, 
 				return
 			case <-ticker.C:
 				if err := sampleRuntimeTelemetry(context.Background(), state, ref, h, reporter); err != nil {
-					runtimeWarnf("telemetry %s reason=%T", ref, err)
+					runtimeWarnf(ctx, "telemetry %s reason=%T", ref, err)
 				}
 			}
 		}

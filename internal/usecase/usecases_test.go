@@ -606,6 +606,42 @@ func TestAcquireAcceptedPipeAccessUsesUnexpiredCachedLease(t *testing.T) {
 	}
 }
 
+func TestAcceptedAccessRenewsBeforeOpeningAtExpiry(t *testing.T) {
+	f := newExactFixture(t)
+	ctx := t.Context()
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	f.pinClock(t0)
+	pipeID, invite := f.makeShare(t)
+	accepted, err := f.u.AcceptExactInvite(ctx, AcceptExactInviteInput{Invite: invite})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.pinClock(accepted.LeaseExpiresAt.Add(-31 * time.Second))
+	if _, err := f.u.AcquireAcceptedPipeAccess(ctx, pipeID); err != nil || f.renewal.callCount(pipeID) != 0 {
+		t.Fatalf("premature renewal: %v", err)
+	}
+	f.pinClock(accepted.LeaseExpiresAt.Add(-30 * time.Second))
+	f.renewal.fail(errors.New("revoked"))
+	if _, err := f.u.AcquireAcceptedPipeAccess(ctx, pipeID); err == nil {
+		t.Fatal("fell back to expiring lease on renewal failure")
+	}
+	f.renewal.fail(nil)
+	f.renewal.setTTL(4 * time.Second)
+	fresh, err := f.u.AcquireAcceptedPipeAccess(ctx, pipeID)
+	if err != nil || !fresh.AccessLease.IssuedAt.Equal(f.u.now()) {
+		t.Fatalf("expected fresh lease: %v", err)
+	}
+	// Short TTLs retain a usable cache window, not continuous renewal.
+	f.pinClock(fresh.AccessLease.ExpiresAt.Add(-2 * time.Second))
+	if _, err := f.u.AcquireAcceptedPipeAccess(ctx, pipeID); err != nil || f.renewal.callCount(pipeID) != 2 {
+		t.Fatalf("short lease not reused: %v", err)
+	}
+	f.pinClock(fresh.AccessLease.ExpiresAt.Add(-time.Second))
+	if _, err := f.u.AcquireAcceptedPipeAccess(ctx, pipeID); err != nil || f.renewal.callCount(pipeID) != 3 {
+		t.Fatalf("short lease not refreshed: %v", err)
+	}
+}
+
 // TestAcquireAcceptedPipeAccessRenewsAfterCacheExpiry drives a deterministic
 // clock past the cached lease expiry; renewal mints a fresh short-lived lease
 // and the durable binding survives the cache churn (no sleep).

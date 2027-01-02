@@ -29,6 +29,10 @@ Pre-A0 implementation is permanently preserved as **prototype reference baseline
 
 **A0 — Layered Architecture Foundation** shipped in v0.13.0. The immediate focus is making exact HTTP sharing reliable and easy to use. See the [product checklist and roadmap](docs/implementation/ROADMAP.md) and [tracking issue](https://github.com/origama/tubo/issues/1).
 
+## Embed in Go (preview)
+
+Use `go get github.com/origama/tubo/sdk@v0.15.0-rc.1` with Go 1.26.12 or newer. The [embedding guide](docs/reference/EMBEDDING.md) covers vendoring, in-process tests and mobile limitations. No CLI process is needed. The stable CLI release below predates the SDK.
+
 ## Minimal use case (exact sharing)
 
 No overlay or account needed. Both `attach` and `connect` start their Pipe; `-d` returns the terminal once it is ready. **Use [v0.14.0](https://github.com/origama/tubo/releases/tag/v0.14.0) on both machines.** See [installation](https://www.tubo.click/docs/getting-started.html) and [verification instructions](docs/testing/INSTALLER.md). Run `tubo version` and `tubo doctor --bootstrap-only` before sharing.

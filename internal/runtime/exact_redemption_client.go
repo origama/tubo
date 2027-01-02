@@ -41,7 +41,14 @@ type ExactReachabilityAcquirer struct {
 // a libp2p host and dials the given address. The host is opened once at
 // construction and reused across Acquire calls.
 func (n Network) NewExactReachabilityAcquirer(ctx context.Context, state *store.Store, proto protocol.ID) (*ExactReachabilityAcquirer, error) {
-	h, relayAddr, err := n.OpenOverlayHost(ctx, state, "exact-reach")
+	return n.NewNamedExactReachabilityAcquirer(ctx, state, proto, "exact-reach")
+}
+
+// NewNamedExactReachabilityAcquirer is NewExactReachabilityAcquirer with an
+// explicit host identity name. An embedder running several acquirers at once
+// gives each a distinct stable name so no two live hosts share a peer ID.
+func (n Network) NewNamedExactReachabilityAcquirer(ctx context.Context, state *store.Store, proto protocol.ID, keyName string) (*ExactReachabilityAcquirer, error) {
+	h, relayAddr, err := n.OpenOverlayHost(ctx, state, keyName)
 	if err != nil {
 		return nil, fmt.Errorf("exact_reachability: open host: %w", err)
 	}

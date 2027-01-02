@@ -47,14 +47,14 @@ func beginSessionAccounting(ctx context.Context, state *store.Store, ref, id str
 	row := store.Session{ID: id, PipeRef: ref, InitialTransportPath: path, CurrentTransportPath: path, StartedAt: time.Now().UTC()}
 	persist := func() {
 		if err := state.PutSession(ctx, row); err != nil && ctx.Err() == nil {
-			runtimeWarnf("session accounting unavailable pipe=%s", ref)
+			runtimeWarnf(ctx, "session accounting unavailable pipe=%s", ref)
 		}
 	}
 	persist()
-	runtimeInfof("session opened pipe=%s session=%s path=%s", ref, id, path)
+	runtimeInfof(ctx, "session opened pipe=%s session=%s path=%s", ref, id, path)
 	return func(in, out int64) {
 		row.BytesIn, row.BytesOut = in, out
 		persist()
-		runtimeInfof("session closed pipe=%s session=%s path=%s rx=%d tx=%d", ref, id, path, in, out)
+		runtimeInfof(ctx, "session closed pipe=%s session=%s path=%s rx=%d tx=%d", ref, id, path, in, out)
 	}
 }

@@ -43,6 +43,14 @@ type AccessLease struct {
 	Signature      string    `json:"signature"`
 }
 
+// NeedsRefresh is a client cache policy for an already verified lease, not
+// authorization. Leave time for a fresh dial and handshake before the receiver
+// checks strict expiry. Cap the margin at a quarter of short test/operator TTLs.
+func (l AccessLease) NeedsRefresh(now time.Time) bool {
+	margin := min(30*time.Second, l.ExpiresAt.Sub(l.IssuedAt)/4)
+	return !l.ExpiresAt.After(now.Add(margin))
+}
+
 func leaseAllowed() map[string]int {
 	return map[string]int{
 		// audience_pipe_id is the one member with a tighter string bound than

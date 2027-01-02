@@ -298,6 +298,46 @@ func checkLockInfo(info os.FileInfo) error {
 	return nil
 }
 
+type publishMethod int
+
+const (
+	publishedByLink publishMethod = iota
+	publishedByRename
+)
+
+// linkFile is os.Link, replaceable by tests.
+var linkFile = os.Link
+
+// publishNoReplace makes tmp appear at path without ever replacing an existing
+// file. A hard link is the strongest primitive (the kernel refuses if path
+// exists). Some platforms forbid hard links to ordinary applications (Android
+// denies link(2) to untrusted apps under SELinux; some filesystems lack it). In
+// that case, and only for those permission-class errors, it falls back to
+// Lstat + rename. That fallback is race-free here because every caller holds
+// the exclusive per-key provisioning lock taken in Provision, and nothing else
+// in Tubo writes key paths. A pre-existing path is still refused.
+func publishNoReplace(tmp, path string) (publishMethod, error) {
+	err := linkFile(tmp, path)
+	if err == nil {
+		return publishedByLink, nil
+	}
+	if errors.Is(err, os.ErrExist) {
+		return 0, fmt.Errorf("%w: key appeared during provision", ErrUnsafe)
+	}
+	if !errors.Is(err, syscall.EPERM) && !errors.Is(err, syscall.EACCES) && !errors.Is(err, syscall.ENOTSUP) && !errors.Is(err, syscall.ENOSYS) {
+		return 0, err
+	}
+	if _, statErr := os.Lstat(path); statErr == nil {
+		return 0, fmt.Errorf("%w: key appeared during provision", ErrUnsafe)
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return 0, statErr
+	}
+	if renameErr := os.Rename(tmp, path); renameErr != nil {
+		return 0, renameErr
+	}
+	return publishedByRename, nil
+}
+
 func writeDurableNoClobber(path string, private ed25519.PrivateKey) error {
 	dir := filepath.Dir(path)
 	base := filepath.Base(path)
@@ -328,15 +368,15 @@ func writeDurableNoClobber(path string, private ed25519.PrivateKey) error {
 	if err := file.Close(); err != nil {
 		return err
 	}
-	if err := os.Link(tmp, path); err != nil {
-		if errors.Is(err, os.ErrExist) {
-			return fmt.Errorf("%w: key appeared during provision", ErrUnsafe)
-		}
+	published, err := publishNoReplace(tmp, path)
+	if err != nil {
 		return err
 	}
-	if err := os.Remove(tmp); err != nil {
-		_ = os.Remove(path)
-		return err
+	if published == publishedByLink {
+		if err := os.Remove(tmp); err != nil {
+			_ = os.Remove(path)
+			return err
+		}
 	}
 	removeTmp = false
 	if h := getHooks(); h != nil && h.afterPublishBeforeDirSync != nil {

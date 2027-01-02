@@ -4,6 +4,29 @@ Entries before v0.13.0 describe the historical prototype. See the [roadmap](docs
 
 ## [Unreleased]
 
+## [v0.15.0-rc.1] — embeddable Go SDK (prerelease, 2027-01-02)
+
+### Fixed
+
+- Exact client opens renew near-expiry cached leases before the handshake. Concurrent opens in a Pipe runtime recheck the cache after renewal. No receiver expiry extension or replay of application bytes.
+- Android public clients using default listeners can rotate the peer TCP port on relay reconnect while retaining TCP hole punching. Exact-client diagnostics separate the stream path from direct-dial and DCUtR outcomes. No mid-session migration.
+- Provision local identity keys on platforms that forbid hard links, using a lock-protected fallback in a private home.
+- Repeated SDK handle cleanup cannot release a replacement runtime. Embedded Nodes ignore CLI lease settings and route reconnect diagnostics through their own logger.
+
+### Added
+
+- Embeddable Go SDK `github.com/origama/tubo/sdk` (ADR 0007): `Open`, `Attach`, `Share`, `Accept`, `Connect`, typed errors, private-overlay config, and `sdk/sdktest` for in-process relay tests. See [`docs/reference/EMBEDDING.md`](docs/reference/EMBEDDING.md).
+- `store.OpenAt`, `runtime.Network{LeaseTTL, Source, NoSignals}`, context logger, `RunRelayWith`, `NewNamedExactReachabilityAcquirer`.
+- archcheck rules R23-R27 and a `public-facade` zone.
+
+### Changed
+
+- Composition root and endpoint validation moved from `internal/cli` to `internal/app`. CLI behavior, wire protocol and state schema are unchanged.
+
+**Compatibility:** v0.15.0-rc.1 is opt-in; v0.14.0 remains the stable CLI. Protocol 2.1, schema 14, CLI commands and the public bootstrap are unchanged. Existing v0.14.0 peers are expected to interoperate; only updated consumers get early renewal. Stop old runtimes and back up state before upgrading. Do not share a live home. To roll back, stop the RC and restore the previous binary and backup. The SDK is new v0 API: pin the explicit module tag and use a dedicated home. Rebuild embedded clients before the bootstrap expires on 2027-06-28 at 00:00 UTC.
+
+**Qualification limits:** Local tests include an external vendored Go consumer. The [Android field report](docs/testing/ANDROID_LTE_DCUTR_2027-01-02.md) covers earlier working-tree probes, not a release soak. No guarantee of a direct path, uninterrupted streams or native iOS runtime qualification.
+
 ## [v0.14.0] — exact HTTP sharing (2027-01-01)
 
 ### Added

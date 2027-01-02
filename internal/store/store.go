@@ -205,17 +205,33 @@ func Home() (string, error) {
 	return filepath.Join(config, "tubo"), nil
 }
 
+// Open opens the state directory selected by the process environment
+// (TUBO_HOME, else the user config directory). It is the CLI entry point.
 func Open(ctx context.Context) (*Store, error) {
-	return openWithDriver(ctx, "sqlite")
-}
-
-// openWithDriver keeps Open's lifecycle and migration behavior in one path;
-// tests substitute only the database driver to control SQLite writer timing.
-func openWithDriver(ctx context.Context, driverName string) (*Store, error) {
 	home, err := Home()
 	if err != nil {
 		return nil, err
 	}
+	return openWithDriver(ctx, "sqlite", home)
+}
+
+// OpenAt opens the state directory rooted at an explicit home. Embedders use
+// it so no process environment is consulted. Distinct homes are fully
+// independent; the home is created with private permissions if missing.
+func OpenAt(ctx context.Context, home string) (*Store, error) {
+	if strings.TrimSpace(home) == "" {
+		return nil, errors.New("invalid_input: home directory is required")
+	}
+	abs, err := filepath.Abs(home)
+	if err != nil {
+		return nil, err
+	}
+	return openWithDriver(ctx, "sqlite", abs)
+}
+
+// openWithDriver keeps Open's lifecycle and migration behavior in one path;
+// tests substitute only the database driver to control SQLite writer timing.
+func openWithDriver(ctx context.Context, driverName, home string) (*Store, error) {
 	for _, dir := range []string{home, filepath.Join(home, "secrets"), filepath.Join(home, "logs"), filepath.Join(home, "run")} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return nil, fmt.Errorf("create %s: %w", dir, err)

@@ -74,6 +74,16 @@ Architecture effect: `internal/reachability` imports only the L1 host adapter (`
 
 **Criteria status at Step 10B (binding):** criterion 6 (Reachability testable as carrier provider without policy decision) is implemented. Criterion 3 (zero-config Journey A resolves `relay.tubo.click` via verified bundle) is **implemented**: production trust material (relay peer ID `12D3KooWM2hGwzrJYGyjUwtzrzLZuPWAmjiG8JeNM5YYJNPeHLME`, multiaddrs `/dns4/relay.tubo.click/tcp/4001` and `/ip4/172.232.189.160/tcp/4001`, dedicated bootstrap signing root `tubo-bootstrap-root-2026-01` distinct from any authority key, bundle version 1, 180-day validity window, single-use root expiring 2027-02-23) is embedded and verified. 12 trust-material tests (deterministic fixture time + current-time smoke) pass (issue #45 / PR #66 merge `6dd60e1c7113da726b6c39567b72da454a919e3a`). Relay upgrade done (PR #67 merge `277e4366de4feb58e473308b0967d9bea9164dab`): `relay.tubo.click` now runs A0-compatible code with no swarm PSK, same pinned PeerID preserved, existing bundle remains valid. Distributed Journey A proof COMPLETE at Step 10B (PR #70 merge `c031185c1cd45bf4e58fdbad16f64df2fd76999b`); see `A0_STEP10B_EVIDENCE.md` and the criteria 1-12 reconciliation below.
 
+### Exact access refresh — supported-path correction, not phase advancement
+
+`TestAcceptedAccessRenewsBeforeOpeningAtExpiry` covers the cache margin, renewal denial without fallback and short TTL reuse. `TestConnectionSurvivesLeaseExpiry` checks five concurrent opens over distinct TCP connections after each expiry against an isolated relay. One successful renewal per burst, with no sharing of the receiving authorization decision. `TestExactAccessCanceledWaiterDoesNotWaitForAcquisition` covers cancellation. These checks protect Journey A durable access, not Session migration or an A1 advancement.
+
+### Mobile relay recovery — supported-path correction, not phase advancement
+
+`go test -race ./internal/node -run 'TestMobileRelayRedial|TestSlowRelayDialKeepsItsListener|TestPathEventsOnlyEmitFixedCodes'` checks reconnect after forced relay loss with concurrent callers, unchanged peer identity and QUIC port, one new TCP listener even when a circuit dial outlasts the cooldown, cancellation and fixed diagnostic codes. This is L1 host recovery on the existing exact-sharing path (criterion 6), not a new A1 prerequisite. Keep authorization and byte flow unchanged. No Session resume or migration (deferred, #3). For device checks, compare the actual path on new authorized streams with DCUtR events; an attempted punch or relay reservation alone proves neither direct connectivity nor Session continuity.
+
+[Android LTE field evidence (2027-01-02)](ANDROID_LTE_DCUTR_2027-01-02.md) compares new authorized Sessions from a phone and a tethered laptop against one external publisher. It documents separate cellular uplinks, not a controlled test of NAT policy or a release gate.
+
 ## Implemented evidence: A0 issue #48 (neutral receiving-boundary OpenAuthorizer seam, 6A)
 
 `go test ./internal/runtime -run 'TestAuthorizeOpen|TestScopeTokenOpen'`, full `go test ./internal/runtime ./internal/openauth`, and the deterministic architecture guard (`tests/verify-architecture.sh`) prove the 6A seam-only step:

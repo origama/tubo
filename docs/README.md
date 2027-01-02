@@ -16,6 +16,7 @@
 ## Contracts — current prototype/reference unless superseded by HLD
 
 - [`reference/CLI.md`](reference/CLI.md) — **post-A0 normative human CLI contract** (the other contract files below remain prototype-reference until superseded)
+- [`reference/EMBEDDING.md`](reference/EMBEDDING.md) — embeddable Go SDK guide (ADR 0007)
 - [`reference/PROTOCOL.md`](reference/PROTOCOL.md)
 - [`reference/STATE.md`](reference/STATE.md)
 - [`reference/VERSIONING.md`](reference/VERSIONING.md)
@@ -24,6 +25,7 @@
 
 - [`testing/ARCHITECTURE_ACCEPTANCE.md`](testing/ARCHITECTURE_ACCEPTANCE.md) — A0–A4 architecture journeys
 - [`testing/ACCEPTANCE_MATRIX.md`](testing/ACCEPTANCE_MATRIX.md) — prototype behavioral/security evidence
+- [Android LTE and hotspot comparison](testing/ANDROID_LTE_DCUTR_2027-01-02.md) — measured direct and relayed Sessions, separate cellular uplinks and limits of the evidence
 - [`runbooks/THREE_MACHINE_E2E.md`](runbooks/THREE_MACHINE_E2E.md) — prototype distributed runbook and isolation rules
 - [`runbooks/OPERABILITY.md`](runbooks/OPERABILITY.md)
 - [`runbooks/PUBLIC_BOOTSTRAP.md`](runbooks/PUBLIC_BOOTSTRAP.md) — signed bundle deadline, release checks and managed relay identity

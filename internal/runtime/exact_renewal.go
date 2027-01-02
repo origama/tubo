@@ -1,5 +1,5 @@
-// Package runtime owns the Journey A exact renewal client and the exact lease
-// TTL facility. The renewal client is an adapter that wires the usecase-level
+// Package runtime owns the Journey A exact renewal client.
+// The renewal client is an adapter that wires the usecase-level
 // RenewalService interface to the concrete libp2p/renewal protocol at the
 // composition root.
 package runtime
@@ -9,7 +9,6 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -100,21 +99,6 @@ func (s *ExactRenewalClient) Renew(ctx context.Context, carrier usecase.Carrier,
 	if err != nil {
 		return zero, fmt.Errorf("exact_renewal: decode lease: %w", err)
 	}
-	runtimeInfof("exact lease renewed pipe=%s jti=%s expires=%s", req.PipeID, lease.JTI, lease.ExpiresAt.Format(time.RFC3339))
+	runtimeInfof(ctx, "exact lease renewed pipe=%s jti=%s expires=%s", req.PipeID, lease.JTI, lease.ExpiresAt.Format(time.RFC3339))
 	return lease, nil
-}
-
-// exactLeaseTTL returns the configured short-lived exact AccessLease lifetime
-// for redemption/renewal minting at the owner side. It is bounded to
-// (0, MaxTTL] and defaults to MaxTTL (10 minutes). Operators may shorten it
-// (e.g. TUBO_EXACT_LEASE_TTL=3s) for test harnesses that must cross the
-// expiry boundary; the lease always remains short-lived, and revocation
-// enforcement at the receiving boundary is unchanged.
-func exactLeaseTTL() time.Duration {
-	if raw := os.Getenv("TUBO_EXACT_LEASE_TTL"); raw != "" {
-		if d, err := time.ParseDuration(raw); err == nil && d > 0 && d <= accesslease.MaxTTL {
-			return d
-		}
-	}
-	return accesslease.MaxTTL
 }

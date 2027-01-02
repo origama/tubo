@@ -478,15 +478,19 @@ func RealRun() ([]Violation, error) {
 	return violations, nil
 }
 
-// listAllPackages runs go list ./internal/... to find all internal packages.
+// listAllPackages lists internal packages plus the public sdk facade.
 func listAllPackages(moduleRoot string) ([]string, error) {
-	cmd := exec.Command("go", "list", "./internal/...")
+	patterns := []string{"./internal/..."}
+	if info, err := os.Stat(filepath.Join(moduleRoot, "sdk")); err == nil && info.IsDir() {
+		patterns = append(patterns, "./sdk/...")
+	}
+	cmd := exec.Command("go", append([]string{"list"}, patterns...)...)
 	cmd.Dir = moduleRoot
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("go list ./internal/...: %w", err)
+		return nil, fmt.Errorf("go list %v: %w", patterns, err)
 	}
 	lines := strings.TrimSpace(stdout.String())
 	if lines == "" {

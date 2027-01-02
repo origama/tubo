@@ -34,6 +34,8 @@ type Options struct {
 	Private           bool
 	RelayService      bool
 	BandwidthReporter coremetrics.Reporter
+	// PathEvent receives fixed diagnostic codes and must be concurrency-safe.
+	PathEvent func(string)
 }
 
 // DefaultListen preserves the ordinary TCP and ephemeral QUIC pair.
@@ -53,12 +55,16 @@ func Open(ctx context.Context, options Options) (host.Host, error) {
 	if len(listen) == 0 {
 		listen = DefaultListen("")
 	}
+	hp := []holepunch.Option{holepunch.DirectDialTimeout(5 * time.Second)}
+	if options.PathEvent != nil {
+		hp = append(hp, holepunch.WithTracer(pathTracer(options.PathEvent)))
+	}
 	opts := []libp2p.Option{
 		libp2p.Identity(identity),
 		libp2p.ListenAddrStrings(listen...),
 		libp2p.DisableMetrics(),
 		libp2p.EnableRelay(),
-		libp2p.EnableHolePunching(holepunch.DirectDialTimeout(5 * time.Second)),
+		libp2p.EnableHolePunching(hp...),
 		libp2p.EnableAutoNATv2(),
 	}
 	if options.BandwidthReporter != nil {

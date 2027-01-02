@@ -14,6 +14,7 @@ import (
 	ma "github.com/multiformats/go-multiaddr"
 
 	"github.com/origama/tubo/internal/accesslease"
+	"github.com/origama/tubo/internal/app"
 	"github.com/origama/tubo/internal/domain"
 	"github.com/origama/tubo/internal/node"
 	"github.com/origama/tubo/internal/reachability"
@@ -194,7 +195,7 @@ func TestOwnerLocatorRejectsWrongPipeIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer state.Close()
-	locator := newOwnerRedemptionLocator(state, func(context.Context) (*reachability.Provider, error) {
+	locator := app.NewOwnerRedemptionLocator(state, func(context.Context) (*reachability.Provider, error) {
 		return mustProvider(t, shareTestDNSRelay), nil
 	})
 	ref, err := domain.NewRef(domain.KindPipe, "shared")

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	goruntime "runtime"
 	"sort"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/protocol"
 
+	"github.com/origama/tubo/internal/accesslease"
 	"github.com/origama/tubo/internal/authority"
 	"github.com/origama/tubo/internal/discovery"
 	"github.com/origama/tubo/internal/domain"
@@ -32,6 +34,34 @@ import (
 type Network struct {
 	Bootstrap  reachability.BootstrapSource
 	HostListen []string // explicit host bindings for isolated deployments
+
+	// Embedding controls. The zero value preserves CLI behavior.
+	//
+	// LeaseTTL, when in (0, accesslease.MaxTTL], is the owner-side exact
+	// AccessLease lifetime. All other values use MaxTTL. Only the CLI
+	// adapter reads TUBO_EXACT_LEASE_TTL.
+	LeaseTTL time.Duration
+	// Source labels the run records this Network writes (foreground,
+	// detached, launchd, systemd). Empty falls back to TUBO_RUN_SOURCE.
+	Source string
+	// NoSignals stops runtimes from installing process signal handlers;
+	// lifecycle is then governed solely by the context. Embedders set it.
+	NoSignals bool
+}
+
+func (n Network) leaseTTL() time.Duration {
+	if n.LeaseTTL > 0 && n.LeaseTTL <= accesslease.MaxTTL {
+		return n.LeaseTTL
+	}
+	return accesslease.MaxTTL
+}
+
+func (n Network) runSource() string {
+	switch n.Source {
+	case "foreground", "detached", "launchd", "systemd":
+		return n.Source
+	}
+	return RunSource()
 }
 
 func (n Network) OpenOverlayHost(ctx context.Context, state *store.Store, keyName string) (host.Host, string, error) {
@@ -50,13 +80,26 @@ func (n Network) openOverlayHost(ctx context.Context, state *store.Store, keyNam
 	if observer != nil {
 		observer(scope)
 	}
-	h, err := node.Open(ctx, node.Options{Listen: n.HostListen, KeyFile: state.SecretPath("nodes", keyName+".key"), SwarmKeyFile: key, Private: reachabilityMode == "private", BandwidthReporter: reporter})
+	// Only data hosts report DCUtR: short-lived control hosts are separate
+	// peers and their attempts would be misleading in the session log.
+	var event func(string)
+	if reporter != nil {
+		event = pathEvents(ctx)
+	}
+	h, err := node.Open(ctx, node.Options{
+		Listen: n.HostListen, KeyFile: state.SecretPath("nodes", keyName+".key"),
+		SwarmKeyFile: key, Private: reachabilityMode == "private", BandwidthReporter: reporter, PathEvent: event,
+	})
 	if err != nil {
 		return nil, "", err
 	}
-	if _, err := node.ConnectRelay(ctx, h, relay, false); err != nil {
+	info, err := node.ConnectRelay(ctx, h, relay, false)
+	if err != nil {
 		h.Close()
 		return nil, "", err
+	}
+	if goruntime.GOOS == "android" && len(n.HostListen) == 0 && reachabilityMode == "public" && key == "" {
+		h = node.MobileRelayClient(h, *info, event)
 	}
 	return h, relay, nil
 }
