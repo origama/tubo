@@ -43,7 +43,7 @@ func Relay(t testing.TB) *sdk.PrivateOverlay {
 	addr := fmt.Sprintf("/ip4/127.0.0.1/tcp/%d", l.Addr().(*net.TCPAddr).Port)
 	_ = l.Close()
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(appRuntime.WithLogger(context.Background(), nil))
 	done := make(chan error, 1)
 	go func() { done <- appRuntime.RunRelayWith(ctx, state, addr, addr, keyFile, "", true) }()
 	finished := false

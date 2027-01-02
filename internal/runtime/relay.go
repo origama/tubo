@@ -38,7 +38,11 @@ func RunRelayWith(ctx context.Context, state *store.Store, listen, publicAddress
 	}
 	defer h.Close()
 	address := public.String() + "/p2p/" + h.ID().String()
-	run := store.Run{PrimaryRef: "relay/default", Kind: "relay", PID: os.Getpid(), Source: RunSource(), Status: "ready", PeerID: h.ID().String(), Address: address, StartedAt: time.Now().UTC()}
+	source := "foreground"
+	if !noSignals {
+		source = RunSource()
+	}
+	run := store.Run{PrimaryRef: "relay/default", Kind: "relay", PID: os.Getpid(), Source: source, Status: "ready", PeerID: h.ID().String(), Address: address, StartedAt: time.Now().UTC()}
 	if err := state.PutRun(ctx, run); err != nil {
 		return err
 	}

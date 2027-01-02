@@ -86,6 +86,12 @@ func (a App) Run(ctx context.Context, args []string) error {
 		return err
 	}
 	args, a.Quiet, a.Verbosity, a.LogLevel = cleaned, quiet, verbosity, level
+	// This operator override belongs to the CLI, never to an embedded Node.
+	if a.Network.LeaseTTL <= 0 || a.Network.LeaseTTL > accesslease.MaxTTL {
+		if ttl, err := time.ParseDuration(os.Getenv("TUBO_EXACT_LEASE_TTL")); err == nil && ttl > 0 && ttl <= accesslease.MaxTTL {
+			a.Network.LeaseTTL = ttl
+		}
+	}
 	_ = os.Setenv("TUBO_VERBOSITY", strconv.Itoa(verbosity))
 	if quiet {
 		_ = os.Setenv("TUBO_QUIET", "1")

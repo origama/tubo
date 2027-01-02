@@ -30,6 +30,39 @@ func (r *renewals) Handle(_ context.Context, record slog.Record) error {
 	return nil
 }
 
+func TestReconnectRenewalUsesNodeLogger(t *testing.T) {
+	overlay := sdktest.Relay(t)
+	owner := open(t, overlay, 2*time.Second)
+	pub, err := owner.Attach(t.Context(), sdk.AttachOptions{Name: "docs", Target: "http://127.0.0.1:8090"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, err := pub.Share(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := &renewals{Handler: slog.DiscardHandler}
+	consumer, err := sdk.Open(t.Context(), sdk.Config{Home: t.TempDir(), Overlay: overlay, Logger: slog.New(log)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer consumer.Close()
+	id, err := consumer.Accept(t.Context(), inv.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(3 * time.Second)
+	// The renewal happens in Connect, before the new runtime starts.
+	conn, err := consumer.Connect(t.Context(), sdk.ConnectOptions{PipeID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if got := log.count.Load(); got != 1 {
+		t.Fatalf("reconnect renewals logged by Node: got %d, want 1", got)
+	}
+}
+
 // Force distinct TCP connections: an HTTP keep-alive is not a new Pipe open.
 // A burst following expiry should refresh the lease only once per runtime.
 func TestConnectionSurvivesLeaseExpiry(t *testing.T) {

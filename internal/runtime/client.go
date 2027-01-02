@@ -38,8 +38,8 @@ type Network struct {
 	// Embedding controls. The zero value preserves CLI behavior.
 	//
 	// LeaseTTL, when in (0, accesslease.MaxTTL], is the owner-side exact
-	// AccessLease lifetime. Zero falls back to TUBO_EXACT_LEASE_TTL, then
-	// MaxTTL. It never lengthens a lease beyond MaxTTL.
+	// AccessLease lifetime. All other values use MaxTTL. Only the CLI
+	// adapter reads TUBO_EXACT_LEASE_TTL.
 	LeaseTTL time.Duration
 	// Source labels the run records this Network writes (foreground,
 	// detached, launchd, systemd). Empty falls back to TUBO_RUN_SOURCE.
@@ -53,7 +53,7 @@ func (n Network) leaseTTL() time.Duration {
 	if n.LeaseTTL > 0 && n.LeaseTTL <= accesslease.MaxTTL {
 		return n.LeaseTTL
 	}
-	return exactLeaseTTL()
+	return accesslease.MaxTTL
 }
 
 func (n Network) runSource() string {

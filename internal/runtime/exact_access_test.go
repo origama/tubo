@@ -6,8 +6,21 @@ import (
 	"testing"
 	"time"
 
+	"github.com/origama/tubo/internal/accesslease"
 	"github.com/origama/tubo/internal/usecase"
 )
+
+func TestNetworkLeaseTTLIsExplicit(t *testing.T) {
+	t.Setenv("TUBO_EXACT_LEASE_TTL", "1s")
+	for _, ttl := range []time.Duration{0, -1, accesslease.MaxTTL + time.Second} {
+		if got := (Network{LeaseTTL: ttl}).leaseTTL(); got != accesslease.MaxTTL {
+			t.Errorf("network TTL %v: got %v, want protocol maximum independent of CLI environment", ttl, got)
+		}
+	}
+	if got := (Network{LeaseTTL: 3 * time.Second}).leaseTTL(); got != 3*time.Second {
+		t.Fatalf("explicit TTL ignored: %v", got)
+	}
+}
 
 func TestExactAccessCanceledWaiterDoesNotWaitForAcquisition(t *testing.T) {
 	entered := make(chan struct{})

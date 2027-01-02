@@ -222,6 +222,8 @@ Step 6B1b introduces one local filesystem threat model and one shared key-file p
 
 Security contract: `Load` performs zero filesystem mutation and fails closed on missing or unsafe state. Private-key files are canonical unpadded raw-base64url Ed25519 private keys of the expected decoded length, read through a bounded path before allocation, with no trimming or alternate spellings accepted. Provisioning is available only to trusted local owner workflow code; it serializes local contenders, writes a temp file, fsyncs file data, publishes without clobber, fsyncs the containing directory, and reports no success before durable publication. Losers in concurrent first provision only return after loading the committed winner. `internal/exactauthority.Loader` is read-only and cannot create keys; `LocalOwnerWorkflow` is the separate provisioning capability that requires the owner private key and cannot bind a foreign Pipe.
 
+Hard links normally publish a key without replacing an existing file. On platforms that prohibit or lack hard links, including some Android app sandboxes, `Provision` checks that the destination is absent and renames the synced temporary file under the same exclusive per-key lock. Unlike the hard-link operation, this fallback relies on all writers honoring the lock. Keep the home private to Tubo. Existing files, symlinks and unexpected I/O failures are not reasons to retry with overwrite.
+
 ## Exact Pipe Authority remote-open authorization (step 6B2)
 
 Step 6B2 introduces the remote-open authorization boundary for the receiving serve path. The concrete `ExactOpenAuthorizer` (composition-root adapter in `internal/runtime`) validates a canonical AccessLease + possession proof against the owner-bound Exact Authority key.

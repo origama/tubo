@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -30,7 +31,8 @@ type Config struct {
 	Home string
 	// Logger receives runtime diagnostics. Nil discards them.
 	Logger *slog.Logger
-	// Overlay selects a private relay. Nil uses the verified public bootstrap.
+	// Overlay persists a private relay for this Home. Nil uses that stored
+	// overlay, if present, or the verified public bootstrap.
 	Overlay *PrivateOverlay
 	// ListenAddrs overrides libp2p listen multiaddrs. Empty uses defaults.
 	ListenAddrs []string
@@ -44,11 +46,12 @@ type Config struct {
 
 // Node is one Tubo installation embedded in the host program.
 type Node struct {
-	asm   app.Assembly
-	uc    usecase.UseCases
-	life  context.Context
-	stop  context.CancelFunc
-	ready time.Duration
+	asm    app.Assembly
+	uc     usecase.UseCases
+	life   context.Context
+	stop   context.CancelFunc
+	ready  time.Duration
+	logger slogAdapter
 
 	mu     sync.Mutex
 	closed bool
@@ -80,15 +83,16 @@ func Open(ctx context.Context, cfg Config) (*Node, error) {
 			return nil, wrap("open", err)
 		}
 	}
-	life, stop := context.WithCancel(appRuntime.WithLogger(context.Background(), slogAdapter{cfg.Logger}))
+	logger := slogAdapter{cfg.Logger}
+	life, stop := context.WithCancel(appRuntime.WithLogger(context.Background(), logger))
 	n := &Node{
 		asm: app.Assembly{State: state, Network: appRuntime.Network{
-			HostListen: cfg.ListenAddrs,
+			HostListen: slices.Clone(cfg.ListenAddrs),
 			LeaseTTL:   cfg.LeaseTTL,
 			Source:     "foreground",
 			NoSignals:  true,
 		}},
-		life: life, stop: stop, ready: cfg.ReadyTimeout,
+		life: life, stop: stop, ready: cfg.ReadyTimeout, logger: logger,
 		runs: map[*runHandle]struct{}{}, active: map[string]struct{}{},
 	}
 	if n.ready <= 0 {
@@ -296,6 +300,7 @@ func (n *Node) Accept(ctx context.Context, token string) (string, error) {
 	if err := n.checkOpen(); err != nil {
 		return "", err
 	}
+	ctx = appRuntime.WithLogger(ctx, n.logger)
 	n.accept.Lock()
 	defer n.accept.Unlock()
 	reach, err := n.asm.Reach(ctx, app.RedemptionProtocol, "accept-reach")
@@ -367,6 +372,8 @@ func (n *Node) Connect(ctx context.Context, opt ConnectOptions) (*Connection, er
 	if err := loopbackOnly(listen); err != nil {
 		return nil, wrap("connect", err)
 	}
+	// Renewals can also happen synchronously, before the runtime starts.
+	ctx = appRuntime.WithLogger(ctx, n.logger)
 	proto := app.RenewalProtocol
 	if opt.Invite != "" {
 		proto = app.RedemptionProtocol
