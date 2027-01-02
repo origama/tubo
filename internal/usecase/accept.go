@@ -186,12 +186,13 @@ func (u UseCases) AcquireAcceptedPipeAccess(ctx context.Context, remotePipeID st
 	if err != nil {
 		return zero, authorizationDenied(fmt.Errorf("invalid bound authority identity: %w", err))
 	}
-	// 2. Reuse an unexpired, locally verified cached lease when safe.
-	now := u.now()
+	// 2. Sample time after the cache read. A lease that can expire in the
+	// handshake takes the same fail-closed renewal path as an expired lease.
 	if u.LeaseCache != nil {
 		if cached, cacheErr := u.LeaseCache.Get(ctx, remotePipeID); cacheErr == nil {
 			if lease, decodeErr := accesslease.Decode(cached.AccessLease); decodeErr == nil {
-				if verifyErr := lease.Verify(authorityPub, binding.RecipientPublic, remotePipeID, now); verifyErr == nil {
+				now := u.now()
+				if lease.Verify(authorityPub, binding.RecipientPublic, remotePipeID, now) == nil && !lease.NeedsRefresh(now) {
 					return AcceptedPipeAccess{
 						RemotePipeID:    remotePipeID,
 						Locator:         binding.Locator,
@@ -225,7 +226,7 @@ func (u UseCases) AcquireAcceptedPipeAccess(ctx context.Context, remotePipeID st
 	}
 	// 5. Verify the returned lease locally: subject, exact Pipe audience, and
 	// the owner-bound Exact Authority issuer (which derives from the binding).
-	now = u.now()
+	now := u.now()
 	if err := lease.Verify(authorityPub, binding.RecipientPublic, remotePipeID, now); err != nil {
 		return zero, authorizationDenied(fmt.Errorf("renewed lease mismatch: %w", err))
 	}

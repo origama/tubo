@@ -12,7 +12,6 @@ package runtime
 import (
 	"context"
 	"errors"
-	"sync"
 
 	"github.com/origama/tubo/internal/accesslease"
 	"github.com/origama/tubo/internal/openauth"
@@ -24,7 +23,7 @@ import (
 // lazily on first use via the injected factory so a plain (non-exact or
 // scoped) pipe run never opens an extra libp2p host.
 type useCaseAccessAcquirer struct {
-	mu        sync.Mutex
+	gate      chan struct{}
 	uc        usecase.UseCases
 	makeReach func() (usecase.ReachabilityAcquirer, error)
 }
@@ -33,26 +32,34 @@ type useCaseAccessAcquirer struct {
 // L4 use case. makeReach is invoked once, on first acquisition, to wire the
 // reachability capability (e.g. an overlay host opening the renewal protocol).
 func NewLazyUseCaseAccessAcquirer(uc usecase.UseCases, makeReach func() (usecase.ReachabilityAcquirer, error)) openauth.AccessAcquirer {
-	return &useCaseAccessAcquirer{uc: uc, makeReach: makeReach}
+	return &useCaseAccessAcquirer{uc: uc, makeReach: makeReach, gate: make(chan struct{}, 1)}
 }
 
 // AcquireAccess implements openauth.AccessAcquirer.
 func (a *useCaseAccessAcquirer) AcquireAccess(ctx context.Context, remotePipeID string) (openauth.AcquiredAccess, error) {
 	var zero openauth.AcquiredAccess
-	a.mu.Lock()
+	// Per Pipe runtime, serialize cache check through renewal commit. Each
+	// waiter rechecks its own binding and lease. No shared authorization result
+	// and no lock during tunnel setup or byte flow.
+	select {
+	case a.gate <- struct{}{}:
+		defer func() { <-a.gate }()
+	case <-ctx.Done():
+		return zero, ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return zero, err
+	}
 	if a.uc.Reach == nil {
 		if a.makeReach == nil {
-			a.mu.Unlock()
 			return zero, errors.New("reachability_unavailable: exact access reachability is not wired")
 		}
 		reach, err := a.makeReach()
 		if err != nil {
-			a.mu.Unlock()
 			return zero, err
 		}
 		a.uc.Reach = reach
 	}
-	a.mu.Unlock()
 	access, err := a.uc.AcquireAcceptedPipeAccess(ctx, remotePipeID)
 	if err != nil {
 		return zero, err

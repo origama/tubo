@@ -39,6 +39,13 @@ AcceptedBinding does not define an ingress
 - The actual Pipe open always uses a short-lived AccessLease at the L2
   receiving boundary (unchanged). A persisted accepted binding is not itself
   permission to open.
+- Before a new exact open, the consumer refreshes a verified cached lease
+  when the remaining lifetime is at most `min(30s, signed lifetime / 4)`.
+  This is a client-side handshake margin, not clock tolerance or an expiry
+  extension. Renewal failure does not fall back to the expiring lease.
+  Within one Pipe runtime, acquisition is serialized through the cache write;
+  each caller rechecks the binding and lease. The receiver still checks every
+  open, and the original expiry fence on active sessions is unchanged.
 - Invite expiry never destroys the accepted relationship: the invite is the
   evidence used to establish the relationship once, not its lifetime clock
   (intentionally different from the old share-invite-derived refresh-lease
