@@ -3,7 +3,7 @@ E2E_SCENARIO ?= private-http
 .PHONY: fmt architecture archcheck test race build contract integration hygiene verify verify-local e2e-three-machine e2e-three-machine-preflight clean
 
 fmt:
-	@test -z "$$(gofmt -l $$(find cmd internal -name '*.go' -type f) | tee /dev/stderr)"
+	@test -z "$$(gofmt -l $$(find cmd internal sdk -name '*.go' -type f) | tee /dev/stderr)"
 
 archcheck:
 	go run ./tests/archcheck
@@ -30,6 +30,7 @@ integration:
 	./tests/integration/cli-scope.sh
 	./tests/integration/private-http.sh
 	./tests/integration/journey-a-durable.sh
+	./tests/integration/sdk-vendor.sh
 
 hygiene:
 	./tests/verify-repo-hygiene.sh

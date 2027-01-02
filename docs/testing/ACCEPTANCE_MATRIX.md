@@ -37,6 +37,7 @@ Legend for evidence classes:
 | Behavior | Evidence |
 |---|---|
 | two embedded Nodes on separate homes run exact share end to end with real traffic | I (`sdk.TestJourneyAInProcess`, `-race`) |
+| external Go module can vendor the SDK, test relay and embedded bootstrap, then run Journey A offline | I (`tests/integration/sdk-vendor.sh`; pass a published tag to verify without a local replacement) |
 | one-time invite cannot be redeemed twice | I (`TestJourneyAInProcess`) |
 | reconnect after restart from the same home needs no new invite | I (`TestRestartWithSameHome`) |
 | repeated cleanup of an old handle cannot release its replacement's runtime claim | I (`TestRepeatedStopPreservesReplacementRun`) |
@@ -44,6 +45,7 @@ Legend for evidence classes:
 | `Connect` refuses non-loopback listen addresses | U (`TestConnectRejectsNonLoopbackListen`) |
 | closed Node fails closed; `Close` idempotent and releases the port | U/I |
 | `sdk`/`internal/app` read no environment, exit, signal or stdio; layering direction | archcheck R23-R27 |
+| embedded lease defaults ignore CLI overrides and reconnect renewals go to the Node logger | U/I (`TestNetworkLeaseTTLIsExplicit`, `TestReconnectRenewalUsesNodeLogger`) |
 | CLI behavior unchanged by the composition-root extraction | `make verify-local`, Journey A durable integration |
 
 ## Ontology and lifecycle
