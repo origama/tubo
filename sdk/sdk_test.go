@@ -57,7 +57,7 @@ func TestJourneyAInProcess(t *testing.T) {
 		t.Fatalf("share: %v", err)
 	}
 	if inv.Token == "" || inv.PipeID != pub.PipeID() {
-		t.Fatalf("bad invite %#v", inv)
+		t.Fatal("missing invite token or wrong Pipe ID")
 	}
 
 	conn, err := consumer.Connect(t.Context(), sdk.ConnectOptions{Invite: inv.Token})
@@ -101,6 +101,26 @@ func TestJourneyAInProcess(t *testing.T) {
 	time.Sleep(5 * time.Second)
 	if code, body := get(t, "http://"+again.Addr()+"/"); code == 200 {
 		t.Fatalf("traffic succeeded after revoke: %q", body)
+	}
+}
+
+func TestRepeatedStopPreservesReplacementRun(t *testing.T) {
+	n := open(t, sdktest.Relay(t), 0)
+	opt := sdk.AttachOptions{Name: "docs", Target: "http://127.0.0.1:8090"}
+	first, err := n.Attach(t.Context(), opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Stop()
+	second, err := n.Attach(t.Context(), opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Stop()
+	// A deferred cleanup on the old handle must not release the new claim.
+	first.Stop()
+	if _, err := n.Attach(t.Context(), opt); !errors.Is(err, sdk.ErrConflict) {
+		t.Fatalf("duplicate attach after stale Stop: want ErrConflict, got %v", err)
 	}
 }
 

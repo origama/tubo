@@ -38,7 +38,8 @@ Legend for evidence classes:
 |---|---|
 | two embedded Nodes on separate homes run exact share end to end with real traffic | I (`sdk.TestJourneyAInProcess`, `-race`) |
 | one-time invite cannot be redeemed twice | I (`TestJourneyAInProcess`) |
-| reconnect from the durable relationship needs no new invite | I |
+| reconnect after restart from the same home needs no new invite | I (`TestRestartWithSameHome`) |
+| repeated cleanup of an old handle cannot release its replacement's runtime claim | I (`TestRepeatedStopPreservesReplacementRun`) |
 | owner revocation denies renewal once the short-lived lease lapses | I |
 | `Connect` refuses non-loopback listen addresses | U (`TestConnectRejectsNonLoopbackListen`) |
 | closed Node fails closed; `Close` idempotent and releases the port | U/I |

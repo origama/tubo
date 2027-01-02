@@ -156,8 +156,12 @@ func (n *Node) track(r *runHandle) bool {
 
 func (n *Node) untrack(r *runHandle) {
 	n.mu.Lock()
-	delete(n.runs, r)
-	delete(n.active, r.ref)
+	// A repeated Close or Stop on a retired handle must not release the
+	// claim of a newer runtime using the same Pipe ref.
+	if _, tracked := n.runs[r]; tracked {
+		delete(n.runs, r)
+		delete(n.active, r.ref)
+	}
 	n.mu.Unlock()
 }
 
